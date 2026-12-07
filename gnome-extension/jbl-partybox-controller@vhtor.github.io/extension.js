@@ -113,6 +113,7 @@ export default class PartyBoxExtension extends Extension {
         this._startupSwitch = null;
         this._startupSlider = null;
         this._startupVolLabel = null;
+        this._keepAwakeSwitch = null;
     }
 
     _buildMenu() {
@@ -244,6 +245,15 @@ export default class PartyBoxExtension extends Extension {
         menu.addMenuItem(this._errorItem);
 
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+
+        // Keep-awake toggle (audio pulse every 15m + BLE auto-wake)
+        this._keepAwakeSwitch = new PopupMenu.PopupSwitchMenuItem('Manter ligada', false);
+        this._keepAwakeSwitch.connect('toggled', (_item, state) => {
+            if (this._updatingStartupControls)
+                return;
+            this._sendCommand('POST', '/settings', {keep_awake: state});
+        });
+        menu.addMenuItem(this._keepAwakeSwitch);
 
         // Startup volume submenu (applied whenever the speaker connects)
         this._startupSubMenu = new PopupMenu.PopupSubMenuMenuItem('Volume inicial · Desativado');
@@ -442,10 +452,15 @@ export default class PartyBoxExtension extends Extension {
             this._errorItem.visible = false;
         }
 
-        if (state.startup_volume_enabled !== undefined || state.startup_volume_percent !== undefined) {
+        if (
+            state.startup_volume_enabled !== undefined ||
+            state.startup_volume_percent !== undefined ||
+            state.keep_awake !== undefined
+        ) {
             const enabled = Boolean(state.startup_volume_enabled);
             const pct = state.startup_volume_percent ?? 70;
             this._updatingStartupControls = true;
+            this._keepAwakeSwitch.setToggleState(Boolean(state.keep_awake));
             this._startupSwitch.setToggleState(enabled);
             this._startupSlider.value = pct / 100.0;
             this._startupVolLabel.text = `${pct}%`;

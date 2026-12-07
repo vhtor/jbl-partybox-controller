@@ -219,9 +219,23 @@ class PartyBoxFlyout:
             )
             btn.pack(side="left", expand=True, fill="x", padx=3, ipady=3)
 
-        # Startup volume card
+        # Startup volume & Keep-awake card
         sv_card = tk.Frame(pad, bg=self.CARD, padx=10, pady=8)
         sv_card.pack(fill="x", pady=(0, 8))
+
+        self.keep_awake_var = tk.BooleanVar(value=self.runner.client.keep_awake)
+        tk.Checkbutton(
+            sv_card,
+            text="Manter ligada (impedir standby)",
+            variable=self.keep_awake_var,
+            bg=self.CARD,
+            fg=self.FG,
+            selectcolor=self.BG,
+            activebackground=self.CARD,
+            activeforeground=self.FG,
+            font=("Segoe UI", 8, "bold"),
+            command=self._on_keep_awake_toggle,
+        ).pack(anchor="w", pady=(0, 4))
 
         self.sv_enabled_var = tk.BooleanVar(value=self.runner.client.startup_volume_enabled)
         tk.Checkbutton(
@@ -279,6 +293,14 @@ class PartyBoxFlyout:
             cursor="hand2",
             command=self._refresh_or_connect,
         ).pack(side="left", fill="x", expand=True, ipady=3)
+
+    def _on_keep_awake_toggle(self) -> None:
+        enabled = bool(self.keep_awake_var.get())
+
+        async def _apply() -> dict[str, Any]:
+            return self.runner.client.update_settings(keep_awake=enabled)
+
+        self.runner.submit(_apply())
 
     def _on_startup_vol_change(self) -> None:
         pct = round(float(self.sv_var.get()))

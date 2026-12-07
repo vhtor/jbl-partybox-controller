@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from .keepawake import play_keepalive_pulse
 from .protocol import (
     VOLUME_MAX,
     SpeakerState,
@@ -50,6 +51,7 @@ class PartyBoxClient:
         self._cmd_lock = asyncio.Lock()
         self._connect_lock = asyncio.Lock()
         self._heartbeat_task: asyncio.Task | None = None
+        self._keep_awake_task: asyncio.Task | None = None
         self._user_powered_off = False
 
         saved = self._load_config()
@@ -60,24 +62,84 @@ class PartyBoxClient:
             self.state.speaker_name = saved["speaker_name"]
         self.startup_volume_enabled: bool = bool(saved.get("startup_volume_enabled", False))
         self.startup_volume_percent: int = max(0, min(100, int(saved.get("startup_volume_percent", 70))))
+        self.keep_awake: bool = bool(saved.get("keep_awake", False))
+        self.keep_awake_interval_sec: int = max(60, int(saved.get("keep_awake_interval_sec", 900)))
 
     def snapshot(self) -> dict[str, Any]:
         data = self.state.to_dict()
         data["startup_volume_enabled"] = self.startup_volume_enabled
         data["startup_volume_percent"] = self.startup_volume_percent
+        data["keep_awake"] = self.keep_awake
         return data
 
     def update_settings(
         self,
         startup_volume_enabled: bool | None = None,
         startup_volume_percent: int | None = None,
+        keep_awake: bool | None = None,
     ) -> dict[str, Any]:
         if startup_volume_enabled is not None:
             self.startup_volume_enabled = bool(startup_volume_enabled)
         if startup_volume_percent is not None:
             self.startup_volume_percent = max(0, min(100, int(startup_volume_percent)))
+        if keep_awake is not None:
+            self.keep_awake = bool(keep_awake)
+            if self.keep_awake:
+                self._user_powered_off = False
+                self.start_keep_awake()
+            else:
+                self.stop_keep_awake()
         self._save_config()
         return self.snapshot()
+
+    def start_keep_awake(self) -> None:
+        if not self.keep_awake:
+            return
+        if self._keep_awake_task and not self._keep_awake_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+            self._keep_awake_task = loop.create_task(self._keep_awake_loop())
+        except RuntimeError:
+            pass
+
+    def stop_keep_awake(self) -> None:
+        task = self._keep_awake_task
+        self._keep_awake_task = None
+        if task and not task.done():
+            task.cancel()
+
+    async def _keep_awake_loop(self) -> None:
+        elapsed = 0
+        wake_backoff = 15
+        try:
+            while self.keep_awake:
+                await asyncio.sleep(15)
+                if not self.keep_awake or self._user_powered_off:
+                    elapsed = 0
+                    wake_backoff = 15
+                    continue
+
+                if self.is_connected:
+                    wake_backoff = 15
+                    elapsed += 15
+                    if elapsed >= self.keep_awake_interval_sec:
+                        elapsed = 0
+                        ok = await play_keepalive_pulse()
+                        log.info("Keep-awake audio pulse sent (ok=%s)", ok)
+                else:
+                    # Safety net: if speaker dropped to standby while keep_awake is active, wake it back up
+                    elapsed = 0
+                    log.info("Keep-awake: speaker disconnected, attempting BLE wake...")
+                    try:
+                        await self.power_on()
+                        wake_backoff = 15
+                    except Exception as exc:
+                        log.warning("Keep-awake wake attempt failed (%s); retrying in %ds", exc, wake_backoff)
+                        await asyncio.sleep(wake_backoff)
+                        wake_backoff = min(120, wake_backoff * 2)
+        except asyncio.CancelledError:
+            return
 
     def _load_config(self) -> dict[str, Any]:
         try:
@@ -95,6 +157,8 @@ class PartyBoxClient:
                 "speaker_name": self.state.speaker_name,
                 "startup_volume_enabled": self.startup_volume_enabled,
                 "startup_volume_percent": self.startup_volume_percent,
+                "keep_awake": self.keep_awake,
+                "keep_awake_interval_sec": self.keep_awake_interval_sec,
             }
             self._config_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
         except Exception as exc:
@@ -165,6 +229,7 @@ class PartyBoxClient:
                         self.state.speaker_name = dev.name
                     self._user_powered_off = False
                     self._start_heartbeat()
+                    self.start_keep_awake()
                     await self.refresh()
                     await self._apply_startup_volume()
                     return self.snapshot()
@@ -185,6 +250,7 @@ class PartyBoxClient:
                     self.state.transport = "classic_att"
                     self._user_powered_off = False
                     self._start_heartbeat()
+                    self.start_keep_awake()
                     await self.refresh()
                     await self._apply_startup_volume()
                     return self.snapshot()

@@ -75,6 +75,8 @@ def main() -> None:
     sv_p = sub.add_parser("startup-volume", help="Configure startup volume applied on connect")
     sv_p.add_argument("enabled", choices=["on", "off"])
     sv_p.add_argument("percent", type=int, nargs="?", default=None)
+    ka_p = sub.add_parser("keep-awake", help="Prevent speaker 20-minute auto-standby")
+    ka_p.add_argument("enabled", choices=["on", "off"])
 
     args = parser.parse_args()
 
@@ -98,6 +100,8 @@ def main() -> None:
             if args.percent is not None:
                 payload["startup_volume_percent"] = args.percent
             result = _http_call("POST", "/settings", payload, port=args.port)
+        elif args.command == "keep-awake":
+            result = _http_call("POST", "/settings", {"keep_awake": args.enabled == "on"}, port=args.port)
 
     if result is None:
         result = asyncio.run(_direct_run(args))
