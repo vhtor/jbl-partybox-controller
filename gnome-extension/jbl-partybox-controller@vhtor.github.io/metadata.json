@@ -1,0 +1,14 @@
+{
+  "uuid": "jbl-partybox-controller@vhtor.github.io",
+  "name": "JBL PartyBox Controller (Unofficial)",
+  "description": "Unofficial controller for JBL PartyBox Stage 320 from the top bar (power on/off, battery, volume, mute, media, startup volume). Requires the local partybox-daemon companion service from the project repository. Not affiliated with Harman or JBL.",
+  "url": "https://github.com/vhtor/jbl-partybox-controller",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ]
+}

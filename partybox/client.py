@@ -1,0 +1,290 @@
+"""High-level PartyBox client with persistent connection, keep-alive, and state tracking."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+from pathlib import Path
+from typing import Any
+
+from .protocol import (
+    VOLUME_MAX,
+    SpeakerState,
+    cmd_heartbeat,
+    cmd_media_action,
+    cmd_power_off,
+    cmd_power_on,
+    cmd_req_dev_info,
+    cmd_req_player_info,
+    cmd_set_mute,
+    cmd_set_volume,
+    parse_frames,
+)
+from .transport import (
+    BleTransport,
+    ClassicAttTransport,
+    discover_partybox_ble,
+    find_paired_partybox_mac_linux,
+)
+
+log = logging.getLogger(__name__)
+
+
+def _default_config_path() -> Path:
+    if os.name == "nt":
+        base = Path(os.environ.get("APPDATA", Path.home()))
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return base / "jbl-partybox-controller" / "config.json"
+
+
+class PartyBoxClient:
+    """Manages connection, heartbeat, state synchronization, and commands for a JBL PartyBox."""
+
+    def __init__(self, mac_address: str | None = None, config_path: Path | None = None) -> None:
+        self._config_path = config_path or _default_config_path()
+        self.state = SpeakerState()
+        self._transport: BleTransport | ClassicAttTransport | None = None
+        self._cmd_lock = asyncio.Lock()
+        self._connect_lock = asyncio.Lock()
+        self._heartbeat_task: asyncio.Task | None = None
+        self._user_powered_off = False
+
+        saved = self._load_config()
+        self.state.mac = (
+            (mac_address or saved.get("mac") or find_paired_partybox_mac_linux() or "").upper() or None
+        )
+        if saved.get("speaker_name"):
+            self.state.speaker_name = saved["speaker_name"]
+        self.startup_volume_enabled: bool = bool(saved.get("startup_volume_enabled", False))
+        self.startup_volume_percent: int = max(0, min(100, int(saved.get("startup_volume_percent", 70))))
+
+    def snapshot(self) -> dict[str, Any]:
+        data = self.state.to_dict()
+        data["startup_volume_enabled"] = self.startup_volume_enabled
+        data["startup_volume_percent"] = self.startup_volume_percent
+        return data
+
+    def update_settings(
+        self,
+        startup_volume_enabled: bool | None = None,
+        startup_volume_percent: int | None = None,
+    ) -> dict[str, Any]:
+        if startup_volume_enabled is not None:
+            self.startup_volume_enabled = bool(startup_volume_enabled)
+        if startup_volume_percent is not None:
+            self.startup_volume_percent = max(0, min(100, int(startup_volume_percent)))
+        self._save_config()
+        return self.snapshot()
+
+    def _load_config(self) -> dict[str, Any]:
+        try:
+            if self._config_path.exists():
+                return json.loads(self._config_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            log.debug("Failed to read config: %s", exc)
+        return {}
+
+    def _save_config(self) -> None:
+        try:
+            self._config_path.parent.mkdir(parents=True, exist_ok=True)
+            data = {
+                "mac": self.state.mac,
+                "speaker_name": self.state.speaker_name,
+                "startup_volume_enabled": self.startup_volume_enabled,
+                "startup_volume_percent": self.startup_volume_percent,
+            }
+            self._config_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        except Exception as exc:
+            log.debug("Failed to save config: %s", exc)
+
+    def _on_data(self, raw: bytes) -> None:
+        for cmd, payload in parse_frames(raw):
+            parsed = self.state.apply_frame(cmd, payload)
+            log.debug("RX frame cmd=0x%02x parsed=%s", cmd, parsed)
+            if parsed.get("type") == "dev_info" and self.state.mac:
+                self._save_config()
+
+    def _on_disconnect(self) -> None:
+        log.info("Speaker disconnected")
+        self.state.connected = False
+        self.state.transport = "none"
+        self._transport = None
+        self._stop_heartbeat()
+
+    def _start_heartbeat(self) -> None:
+        self._stop_heartbeat()
+        self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
+
+    def _stop_heartbeat(self) -> None:
+        task = self._heartbeat_task
+        self._heartbeat_task = None
+        if task and not task.done():
+            task.cancel()
+
+    async def _heartbeat_loop(self) -> None:
+        try:
+            while self.is_connected:
+                await asyncio.sleep(5.0)
+                if not self.is_connected:
+                    break
+                try:
+                    await self._send_raw(cmd_heartbeat())
+                except Exception as exc:
+                    log.debug("Heartbeat failed: %s", exc)
+                    break
+        except asyncio.CancelledError:
+            return
+
+    @property
+    def is_connected(self) -> bool:
+        return bool(self._transport and self._transport.is_connected)
+
+    async def connect(self, scan_timeout: float = 6.0) -> dict[str, Any]:
+        """Connect via BLE first (works in standby & Windows/Linux), falling back to Classic ATT on Linux."""
+        async with self._connect_lock:
+            if self.is_connected:
+                return self.snapshot()
+
+            self.state.last_error = None
+            ble_error: str | None = None
+
+            # 1. Try BLE discovery + connection
+            try:
+                dev = await discover_partybox_ble(target_address=self.state.mac, timeout=scan_timeout)
+                if dev is not None:
+                    transport = BleTransport(self._on_data, self._on_disconnect)
+                    await transport.connect(dev)
+                    self._transport = transport
+                    self.state.connected = True
+                    self.state.transport = "ble"
+                    self.state.ble_address = transport.address
+                    if dev.name:
+                        self.state.speaker_name = dev.name
+                    self._user_powered_off = False
+                    self._start_heartbeat()
+                    await self.refresh()
+                    await self._apply_startup_volume()
+                    return self.snapshot()
+                ble_error = "PartyBox não encontrada no scan BLE (verifique se está ligada/em standby e desconectada do app JBL no celular)."
+            except Exception as exc:
+                ble_error = f"BLE: {exc}"
+                log.warning("BLE connect failed: %s", exc)
+
+            # 2. Linux fallback: Classic Bluetooth ATT over L2CAP PSM 31 (when A2DP audio is connected)
+            mac = self.state.mac or find_paired_partybox_mac_linux()
+            if mac:
+                try:
+                    att = ClassicAttTransport(self._on_data, self._on_disconnect)
+                    await att.connect(mac)
+                    self._transport = att
+                    self.state.mac = mac
+                    self.state.connected = True
+                    self.state.transport = "classic_att"
+                    self._user_powered_off = False
+                    self._start_heartbeat()
+                    await self.refresh()
+                    await self._apply_startup_volume()
+                    return self.snapshot()
+                except Exception as exc:
+                    log.warning("Classic ATT fallback failed: %s", exc)
+                    self.state.last_error = f"{ble_error} | Classic ATT: {exc}"
+            else:
+                self.state.last_error = ble_error
+
+            raise RuntimeError(self.state.last_error or "Não foi possível conectar à PartyBox")
+
+    async def _apply_startup_volume(self) -> None:
+        if not self.startup_volume_enabled or not self.is_connected:
+            return
+        try:
+            level = round((self.startup_volume_percent / 100.0) * VOLUME_MAX)
+            log.info("Applying startup volume: %d%% (level %d/%d)", self.startup_volume_percent, level, VOLUME_MAX)
+            await self._send_raw(cmd_set_volume(level))
+            self.state.volume = level
+            await asyncio.sleep(0.15)
+        except Exception as exc:
+            log.warning("Failed to apply startup volume: %s", exc)
+
+    async def disconnect(self) -> dict[str, Any]:
+        self._stop_heartbeat()
+        transport = self._transport
+        self._transport = None
+        if transport:
+            await transport.close()
+        self.state.connected = False
+        self.state.transport = "none"
+        return self.snapshot()
+
+    async def _send_raw(self, frame: bytes) -> None:
+        async with self._cmd_lock:
+            if not self._transport or not self._transport.is_connected:
+                raise RuntimeError("PartyBox não conectada")
+            await self._transport.write(frame)
+
+    async def _ensure_connected(self) -> None:
+        if not self.is_connected:
+            await self.connect()
+
+    async def refresh(self) -> dict[str, Any]:
+        """Request fresh device info (battery/source/firmware) and player info (volume/mute/playback)."""
+        await self._ensure_connected()
+        await self._send_raw(cmd_req_dev_info())
+        await asyncio.sleep(0.25)
+        await self._send_raw(cmd_req_player_info())
+        await asyncio.sleep(0.35)
+        return self.snapshot()
+
+    async def power_on(self) -> dict[str, Any]:
+        """Wake speaker from standby via BLE connection + power-on command (AA 03 01 05)."""
+        self._user_powered_off = False
+        await self.connect(scan_timeout=7.0)
+        await self._send_raw(cmd_power_on())
+        await asyncio.sleep(0.6)
+        await self.refresh()
+        await self._apply_startup_volume()
+        return self.snapshot()
+
+    async def power_off(self) -> dict[str, Any]:
+        """Put speaker to sleep / power off (AA 03 01 04) and close connection cleanly."""
+        await self._ensure_connected()
+        self._user_powered_off = True
+        await self._send_raw(cmd_power_off())
+        await asyncio.sleep(0.3)
+        await self.disconnect()
+        return self.snapshot()
+
+    async def set_volume(self, level: int | None = None, percent: int | None = None) -> dict[str, Any]:
+        await self._ensure_connected()
+        if level is None:
+            if percent is None:
+                raise ValueError("Provide level (0-32) or percent (0-100)")
+            level = round((max(0, min(100, percent)) / 100.0) * VOLUME_MAX)
+        level = max(0, min(VOLUME_MAX, int(level)))
+        await self._send_raw(cmd_set_volume(level))
+        self.state.volume = level
+        await asyncio.sleep(0.15)
+        return self.snapshot()
+
+    async def set_mute(self, muted: bool | None = None) -> dict[str, Any]:
+        await self._ensure_connected()
+        target = (not self.state.mute) if muted is None else bool(muted)
+        await self._send_raw(cmd_set_mute(target))
+        self.state.mute = target
+        await asyncio.sleep(0.15)
+        return self.snapshot()
+
+    async def media(self, action: str) -> dict[str, Any]:
+        await self._ensure_connected()
+        act = action.lower()
+        if act == "toggle":
+            act = "pause" if self.state.playback_status == "playing" else "play"
+        await self._send_raw(cmd_media_action(act))
+        if act == "play":
+            self.state.playback_status = "playing"
+        elif act == "pause":
+            self.state.playback_status = "paused"
+        await asyncio.sleep(0.2)
+        return self.snapshot()

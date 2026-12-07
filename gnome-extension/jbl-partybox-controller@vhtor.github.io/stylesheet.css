@@ -1,0 +1,112 @@
+.partybox-panel-box {
+    spacing: 5px;
+}
+
+.partybox-panel-label {
+    font-size: 0.9em;
+    font-weight: 600;
+}
+
+.partybox-panel-disconnected {
+    opacity: 0.55;
+}
+
+.partybox-header-box {
+    padding: 4px 2px 2px 2px;
+    spacing: 2px;
+}
+
+.partybox-title {
+    font-weight: 700;
+    font-size: 1.05em;
+}
+
+.partybox-subtitle {
+    font-size: 0.88em;
+    opacity: 0.8;
+}
+
+.partybox-button-row {
+    spacing: 8px;
+    padding: 2px 0;
+}
+
+.partybox-btn {
+    border-radius: 8px;
+    padding: 7px 14px;
+    font-weight: 600;
+    background-color: rgba(255, 255, 255, 0.1);
+}
+
+.partybox-btn:hover {
+    background-color: rgba(255, 255, 255, 0.18);
+}
+
+.partybox-btn:active {
+    background-color: rgba(255, 255, 255, 0.25);
+}
+
+.partybox-btn-on {
+    background-color: rgba(46, 194, 126, 0.28);
+}
+
+.partybox-btn-on:hover {
+    background-color: rgba(46, 194, 126, 0.42);
+}
+
+.partybox-btn-off {
+    background-color: rgba(224, 27, 36, 0.24);
+}
+
+.partybox-btn-off:hover {
+    background-color: rgba(224, 27, 36, 0.38);
+}
+
+.partybox-volume-row {
+    spacing: 10px;
+    min-width: 240px;
+}
+
+.partybox-mute-btn {
+    border-radius: 999px;
+    padding: 6px;
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+.partybox-mute-btn:hover {
+    background-color: rgba(255, 255, 255, 0.18);
+}
+
+.partybox-vol-label {
+    min-width: 38px;
+    text-align: right;
+    font-size: 0.9em;
+    font-weight: 600;
+}
+
+.partybox-media-row {
+    spacing: 10px;
+    padding: 2px 0;
+}
+
+.partybox-media-btn {
+    border-radius: 999px;
+    padding: 8px 14px;
+    background-color: rgba(255, 255, 255, 0.1);
+}
+
+.partybox-media-btn:hover {
+    background-color: rgba(255, 255, 255, 0.2);
+}
+
+.partybox-track-label {
+    font-size: 0.85em;
+    opacity: 0.78;
+    max-width: 240px;
+}
+
+.partybox-error-label {
+    font-size: 0.82em;
+    color: #f66151;
+    max-width: 240px;
+}
