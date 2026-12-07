@@ -143,6 +143,30 @@ def _make_tray_icon(connected: bool = False) -> Image.Image:
     return img
 
 
+def _make_media_icon(kind: str, display_size: int = 14) -> ctk.CTkImage:
+    """Draw a crisp anti-aliased media control icon (supersampled for Windows HiDPI)."""
+    canvas = 128
+    img = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    fill = (244, 244, 246, 255)
+
+    if kind == "prev":
+        draw.rounded_rectangle((22, 24, 36, 104), radius=5, fill=fill)
+        draw.polygon([(40, 64), (104, 24), (104, 104)], fill=fill)
+    elif kind == "next":
+        draw.polygon([(24, 24), (88, 64), (24, 104)], fill=fill)
+        draw.rounded_rectangle((92, 24, 106, 104), radius=5, fill=fill)
+    elif kind == "play":
+        draw.polygon([(34, 22), (104, 64), (34, 106)], fill=fill)
+    elif kind == "pause":
+        draw.rounded_rectangle((30, 24, 52, 104), radius=6, fill=fill)
+        draw.rounded_rectangle((76, 24, 98, 104), radius=6, fill=fill)
+
+    resampling = getattr(Image, "Resampling", Image).LANCZOS
+    hi_dpi_img = img.resize((48, 48), resampling)
+    return ctk.CTkImage(light_image=hi_dpi_img, dark_image=hi_dpi_img, size=(display_size, display_size))
+
+
 class AsyncRunner:
     """Runs the PartyBoxClient asyncio loop in a dedicated background thread."""
 
@@ -358,49 +382,51 @@ class PartyBoxFlyout:
         )
         self.vol_lbl.pack(side="right")
 
-        # Media row (compact buttons, clean geometric symbols)
+        # Media row (crisp supersampled icons)
+        self._icon_prev = _make_media_icon("prev", display_size=14)
+        self._icon_play = _make_media_icon("play", display_size=14)
+        self._icon_pause = _make_media_icon("pause", display_size=14)
+        self._icon_next = _make_media_icon("next", display_size=14)
+
         media_row = ctk.CTkFrame(pad, fg_color="transparent")
         media_row.pack(fill="x", pady=(0, 12))
         media_row.grid_columnconfigure((0, 1, 2), weight=1, uniform="media")
 
         self.prev_btn = ctk.CTkButton(
             media_row,
-            text="◄◄",
+            text="",
+            image=self._icon_prev,
             width=10,
             height=32,
             corner_radius=8,
             fg_color=BG_CARD,
             hover_color=BG_BUTTON_HOVER,
-            text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=lambda: self._run_action(self.runner.client.media("prev")),
         )
         self.prev_btn.grid(row=0, column=0, sticky="ew", padx=(0, 4))
 
         self.play_btn = ctk.CTkButton(
             media_row,
-            text="▶",
+            text="",
+            image=self._icon_play,
             width=10,
             height=32,
             corner_radius=8,
             fg_color=BG_BUTTON,
             hover_color=BG_BUTTON_HOVER,
-            text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=lambda: self._run_action(self.runner.client.media("toggle")),
         )
         self.play_btn.grid(row=0, column=1, sticky="ew", padx=4)
 
         self.next_btn = ctk.CTkButton(
             media_row,
-            text="►►",
+            text="",
+            image=self._icon_next,
             width=10,
             height=32,
             corner_radius=8,
             fg_color=BG_CARD,
             hover_color=BG_BUTTON_HOVER,
-            text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=lambda: self._run_action(self.runner.client.media("next")),
         )
         self.next_btn.grid(row=0, column=2, sticky="ew", padx=(4, 0))
@@ -684,10 +710,11 @@ class PartyBoxFlyout:
                 self.vol_lbl.configure(text=f"{pct if pct is not None else round((vol / VOLUME_MAX) * 100)}%")
 
             playing = state.get("playback_status") == "playing"
-            self.play_btn.configure(text="❚❚" if playing else "▶")
+            self.play_btn.configure(image=self._icon_pause if playing else self._icon_play)
         else:
             self.status_lbl.configure(text="● Standby / Desconectada", text_color=TEXT_SECONDARY)
             self.vol_lbl.configure(text="--%")
+            self.play_btn.configure(image=self._icon_play)
 
         msg = str(err) if err else (state.get("last_error") if not state.get("connected") else "")
         self.error_lbl.configure(text=msg or "")

@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -233,32 +234,32 @@ class PartyBoxClient:
                     await self.refresh()
                     await self._apply_startup_volume()
                     return self.snapshot()
-                ble_error = "PartyBox não encontrada no scan BLE (verifique se está ligada/em standby e desconectada do app JBL no celular)."
+                ble_error = "A caixa está totalmente desligada, ligue-a fisicamente."
             except Exception as exc:
                 ble_error = f"BLE: {exc}"
                 log.warning("BLE connect failed: %s", exc)
 
             # 2. Linux fallback: Classic Bluetooth ATT over L2CAP PSM 31 (when A2DP audio is connected)
-            mac = self.state.mac or find_paired_partybox_mac_linux()
-            if mac:
-                try:
-                    att = ClassicAttTransport(self._on_data, self._on_disconnect)
-                    await att.connect(mac)
-                    self._transport = att
-                    self.state.mac = mac
-                    self.state.connected = True
-                    self.state.transport = "classic_att"
-                    self._user_powered_off = False
-                    self._start_heartbeat()
-                    self.start_keep_awake()
-                    await self.refresh()
-                    await self._apply_startup_volume()
-                    return self.snapshot()
-                except Exception as exc:
-                    log.warning("Classic ATT fallback failed: %s", exc)
-                    self.state.last_error = f"{ble_error} | Classic ATT: {exc}"
-            else:
-                self.state.last_error = ble_error
+            if sys.platform.startswith("linux"):
+                mac = self.state.mac or find_paired_partybox_mac_linux()
+                if mac:
+                    try:
+                        att = ClassicAttTransport(self._on_data, self._on_disconnect)
+                        await att.connect(mac)
+                        self._transport = att
+                        self.state.mac = mac
+                        self.state.connected = True
+                        self.state.transport = "classic_att"
+                        self._user_powered_off = False
+                        self._start_heartbeat()
+                        self.start_keep_awake()
+                        await self.refresh()
+                        await self._apply_startup_volume()
+                        return self.snapshot()
+                    except Exception as exc:
+                        log.warning("Classic ATT fallback failed: %s", exc)
+
+            self.state.last_error = ble_error
 
             raise RuntimeError(self.state.last_error or "Não foi possível conectar à PartyBox")
 
