@@ -1,27 +1,29 @@
 """Windows System Tray controller for JBL PartyBox Stage 320.
 
-Runs an embedded asyncio PartyBoxClient + a tray icon in the Windows taskbar.
-Clicking the tray icon opens a compact dark flyout near the bottom-right corner
-with Power On/Off, Battery, Volume slider, Mute, and Media controls.
+Borderless Windows 11-style dark flyout anchored cleanly above the taskbar.
+Auto-dismisses when clicking outside or pressing Escape.
 """
 
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import sys
 import threading
-import tkinter as tk
+import time
+from ctypes import wintypes
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import messagebox
 from typing import Any, Callable
 
-# Ensure repo root is on sys.path when launched directly
+# Ensure repo root and windows-tray folder are on sys.path when launched directly
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import customtkinter as ctk
 import pystray
 from PIL import Image, ImageDraw, ImageFont
 
@@ -31,6 +33,24 @@ from updater import UpdateInfo, apply_update, check_for_update, relaunch_tray
 
 AUTOSTART_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AUTOSTART_VALUE_NAME = "JBLPartyBoxController"
+
+# Color palette (Windows 11 Dark + JBL Orange accent)
+BG_WINDOW = "#18181c"
+BG_CARD = "#232329"
+BG_BUTTON = "#2e2e36"
+BG_BUTTON_HOVER = "#3a3a45"
+BORDER_SUBTLE = "#32323c"
+TEXT_PRIMARY = "#f4f4f6"
+TEXT_SECONDARY = "#9ca3af"
+ACCENT_JBL = "#ff5500"
+ACCENT_JBL_HOVER = "#e04800"
+GREEN_BTN = "#16a34a"
+GREEN_HOVER = "#15803d"
+GREEN_TEXT = "#34d399"
+RED_BG = "#3a1d22"
+RED_BORDER = "#7f1d1d"
+RED_HOVER = "#7f1d1d"
+RED_TEXT = "#fca5a5"
 
 
 def _autostart_command() -> str:
@@ -71,6 +91,39 @@ def set_windows_autostart(enabled: bool) -> bool:
         return True
     except OSError:
         return False
+
+
+def _get_windows_work_area() -> tuple[int, int, int, int] | None:
+    """Return Windows desktop work area (left, top, right, bottom) excluding the taskbar."""
+    if sys.platform != "win32":
+        return None
+    try:
+        rect = wintypes.RECT()
+        SPI_GETWORKAREA = 0x0030
+        if ctypes.windll.user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(rect), 0):
+            return (rect.left, rect.top, rect.right, rect.bottom)
+    except Exception:
+        pass
+    return None
+
+
+def _apply_win11_rounded_corners(widget: ctk.CTk) -> None:
+    """Ask Windows 11 DWM for native rounded corners and drop shadow on the borderless flyout."""
+    if sys.platform != "win32":
+        return
+    try:
+        widget.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(widget.winfo_id()) or widget.winfo_id()
+        DWMWA_WINDOW_CORNER_PREFERENCE = 33
+        DWMWCP_ROUND = ctypes.c_int(2)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            ctypes.byref(DWMWCP_ROUND),
+            ctypes.sizeof(DWMWCP_ROUND),
+        )
+    except Exception:
+        pass
 
 
 def _make_tray_icon(connected: bool = False) -> Image.Image:
@@ -123,30 +176,30 @@ class AsyncRunner:
 
 
 class PartyBoxFlyout:
-    """Compact Windows-11-style dark popup anchored above the system tray."""
-
-    BG = "#1f1f23"
-    CARD = "#2b2b31"
-    FG = "#f4f4f6"
-    MUTED = "#a1a1aa"
-    ACCENT = "#f25c19"
-    GREEN = "#2ec27e"
-    RED = "#e01b24"
+    """Modern borderless Windows 11 flyout anchored above the system tray."""
 
     def __init__(self, runner: AsyncRunner, on_state_change: Callable[[dict[str, Any]], None]) -> None:
         self.runner = runner
         self.on_state_change = on_state_change
-        self.root = tk.Tk()
+        self._on_restart_requested: Callable[[], None] | None = None
+
+        ctk.set_appearance_mode("dark")
+        self.root = ctk.CTk(fg_color=BG_WINDOW)
         self.root.title("JBL PartyBox Controller")
-        self.root.configure(bg=self.BG)
+        self.root.overrideredirect(True)
         self.root.resizable(False, False)
         self.root.attributes("-topmost", True)
-        self.root.protocol("WM_DELETE_WINDOW", self.hide)
-        self.root.bind("<Escape>", lambda _e: self.hide())
 
         self._updating_slider = False
         self._vol_after_id: str | None = None
+        self._focus_check_id: str | None = None
         self._visible = False
+        self._modal_open = False
+        self._opened_at = 0.0
+        self._hidden_at = 0.0
+
+        self.root.bind("<Escape>", lambda _e: self.hide())
+        self.root.bind("<FocusOut>", self._on_focus_out)
 
         self._build_ui()
         self.root.withdraw()
@@ -156,19 +209,307 @@ class PartyBoxFlyout:
         self.root.after(4000, self._poll_state)
         self.root.after(3000, lambda: self.check_updates_async(notify_up_to_date=False))
 
+    def _build_ui(self) -> None:
+        # Outer frame with subtle 1px border for clean separation on dark wallpapers
+        outer = ctk.CTkFrame(
+            self.root,
+            fg_color=BG_WINDOW,
+            border_color=BORDER_SUBTLE,
+            border_width=1,
+            corner_radius=14,
+            width=336,
+        )
+        outer.pack(fill="both", expand=True)
+
+        pad = ctk.CTkFrame(outer, fg_color="transparent")
+        pad.pack(fill="both", expand=True, padx=16, pady=14)
+
+        # Header row: JBL badge + title/status + compact refresh icon button
+        header = ctk.CTkFrame(pad, fg_color="transparent")
+        header.pack(fill="x", pady=(0, 12))
+
+        badge = ctk.CTkLabel(
+            header,
+            text="JBL",
+            fg_color=ACCENT_JBL,
+            text_color="#ffffff",
+            corner_radius=8,
+            width=40,
+            height=28,
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+        )
+        badge.pack(side="left", padx=(0, 10))
+
+        title_col = ctk.CTkFrame(header, fg_color="transparent")
+        title_col.pack(side="left", fill="x", expand=True)
+
+        self.title_lbl = ctk.CTkLabel(
+            title_col,
+            text="JBL PartyBox Stage 320",
+            text_color=TEXT_PRIMARY,
+            anchor="w",
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+        )
+        self.title_lbl.pack(fill="x")
+
+        self.status_lbl = ctk.CTkLabel(
+            title_col,
+            text="Procurando caixa...",
+            text_color=TEXT_SECONDARY,
+            anchor="w",
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+        )
+        self.status_lbl.pack(fill="x")
+
+        self.refresh_btn = ctk.CTkButton(
+            header,
+            text="↻",
+            width=32,
+            height=32,
+            corner_radius=8,
+            fg_color=BG_CARD,
+            hover_color=BG_BUTTON_HOVER,
+            text_color=TEXT_SECONDARY,
+            font=ctk.CTkFont(family="Segoe UI", size=16),
+            command=self._refresh_or_connect,
+        )
+        self.refresh_btn.pack(side="right")
+
+        # Power row
+        power_row = ctk.CTkFrame(pad, fg_color="transparent")
+        power_row.pack(fill="x", pady=(0, 10))
+        power_row.grid_columnconfigure((0, 1), weight=1, uniform="power")
+
+        self.on_btn = ctk.CTkButton(
+            power_row,
+            text="Ligar",
+            height=36,
+            corner_radius=10,
+            fg_color=GREEN_BTN,
+            hover_color=GREEN_HOVER,
+            text_color="#ffffff",
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=lambda: self._run_action(self.runner.client.power_on()),
+        )
+        self.on_btn.grid(row=0, column=0, sticky="ew", padx=(0, 5))
+
+        self.off_btn = ctk.CTkButton(
+            power_row,
+            text="Desligar",
+            height=36,
+            corner_radius=10,
+            fg_color=RED_BG,
+            hover_color=RED_HOVER,
+            border_color=RED_BORDER,
+            border_width=1,
+            text_color=RED_TEXT,
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=lambda: self._run_action(self.runner.client.power_off()),
+        )
+        self.off_btn.grid(row=0, column=1, sticky="ew", padx=(5, 0))
+
+        # Volume card
+        vol_card = ctk.CTkFrame(pad, fg_color=BG_CARD, corner_radius=12)
+        vol_card.pack(fill="x", pady=(0, 10))
+
+        vol_inner = ctk.CTkFrame(vol_card, fg_color="transparent")
+        vol_inner.pack(fill="x", padx=10, pady=10)
+
+        self.mute_btn = ctk.CTkButton(
+            vol_inner,
+            text="Som",
+            width=48,
+            height=28,
+            corner_radius=8,
+            fg_color=BG_BUTTON,
+            hover_color=BG_BUTTON_HOVER,
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            command=lambda: self._run_action(self.runner.client.set_mute(None)),
+        )
+        self.mute_btn.pack(side="left")
+
+        self.vol_slider = ctk.CTkSlider(
+            vol_inner,
+            from_=0,
+            to=VOLUME_MAX,
+            number_of_steps=VOLUME_MAX,
+            progress_color=ACCENT_JBL,
+            button_color="#ffffff",
+            button_hover_color="#e5e7eb",
+            fg_color="#3a3a45",
+            height=18,
+            command=self._on_slider_move,
+        )
+        self.vol_slider.set(0)
+        self.vol_slider.pack(side="left", fill="x", expand=True, padx=10)
+
+        self.vol_lbl = ctk.CTkLabel(
+            vol_inner,
+            text="--%",
+            width=36,
+            anchor="e",
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+        )
+        self.vol_lbl.pack(side="right")
+
+        # Media row (clean geometric symbols, never color emoji)
+        media_row = ctk.CTkFrame(pad, fg_color="transparent")
+        media_row.pack(fill="x", pady=(0, 10))
+        media_row.grid_columnconfigure((0, 1, 2), weight=1, uniform="media")
+
+        self.prev_btn = ctk.CTkButton(
+            media_row,
+            text="◄◄",
+            height=34,
+            corner_radius=10,
+            fg_color=BG_CARD,
+            hover_color=BG_BUTTON_HOVER,
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=lambda: self._run_action(self.runner.client.media("prev")),
+        )
+        self.prev_btn.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+
+        self.play_btn = ctk.CTkButton(
+            media_row,
+            text="▶ / ❚❚",
+            height=34,
+            corner_radius=10,
+            fg_color=BG_BUTTON,
+            hover_color=BG_BUTTON_HOVER,
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=lambda: self._run_action(self.runner.client.media("toggle")),
+        )
+        self.play_btn.grid(row=0, column=1, sticky="ew", padx=4)
+
+        self.next_btn = ctk.CTkButton(
+            media_row,
+            text="►►",
+            height=34,
+            corner_radius=10,
+            fg_color=BG_CARD,
+            hover_color=BG_BUTTON_HOVER,
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=lambda: self._run_action(self.runner.client.media("next")),
+        )
+        self.next_btn.grid(row=0, column=2, sticky="ew", padx=(4, 0))
+
+        # Settings card with modern pill switches
+        settings_card = ctk.CTkFrame(pad, fg_color=BG_CARD, corner_radius=12)
+        settings_card.pack(fill="x")
+
+        settings_inner = ctk.CTkFrame(settings_card, fg_color="transparent")
+        settings_inner.pack(fill="x", padx=12, pady=10)
+
+        self.keep_awake_var = ctk.BooleanVar(value=self.runner.client.keep_awake)
+        ctk.CTkSwitch(
+            settings_inner,
+            text="Manter ligada (impedir standby)",
+            variable=self.keep_awake_var,
+            progress_color=ACCENT_JBL,
+            button_color="#ffffff",
+            fg_color="#3f3f4a",
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            command=self._on_keep_awake_toggle,
+        ).pack(fill="x", pady=(0, 8))
+
+        self.autostart_var = ctk.BooleanVar(value=is_windows_autostart_enabled())
+        ctk.CTkSwitch(
+            settings_inner,
+            text="Iniciar com o Windows",
+            variable=self.autostart_var,
+            progress_color=ACCENT_JBL,
+            button_color="#ffffff",
+            fg_color="#3f3f4a",
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            command=self._on_autostart_toggle,
+        ).pack(fill="x", pady=(0, 8))
+
+        self.sv_enabled_var = ctk.BooleanVar(value=self.runner.client.startup_volume_enabled)
+        ctk.CTkSwitch(
+            settings_inner,
+            text="Volume inicial ao conectar",
+            variable=self.sv_enabled_var,
+            progress_color=ACCENT_JBL,
+            button_color="#ffffff",
+            fg_color="#3f3f4a",
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            command=self._on_startup_vol_change,
+        ).pack(fill="x", pady=(0, 6))
+
+        sv_row = ctk.CTkFrame(settings_inner, fg_color="transparent")
+        sv_row.pack(fill="x")
+
+        self.sv_slider = ctk.CTkSlider(
+            sv_row,
+            from_=0,
+            to=100,
+            number_of_steps=100,
+            progress_color=ACCENT_JBL,
+            button_color="#ffffff",
+            button_hover_color="#e5e7eb",
+            fg_color="#3a3a45",
+            height=16,
+            command=self._on_startup_vol_slider,
+        )
+        self.sv_slider.set(self.runner.client.startup_volume_percent)
+        self.sv_slider.pack(side="left", fill="x", expand=True, padx=(0, 8))
+
+        self.sv_lbl = ctk.CTkLabel(
+            sv_row,
+            text=f"{self.runner.client.startup_volume_percent}%",
+            width=36,
+            anchor="e",
+            text_color=TEXT_SECONDARY,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+        )
+        self.sv_lbl.pack(side="right")
+
+        # Error line (only visible when an error exists)
+        self.error_lbl = ctk.CTkLabel(
+            pad,
+            text="",
+            text_color="#f87171",
+            anchor="w",
+            justify="left",
+            wraplength=296,
+            font=ctk.CTkFont(family="Segoe UI", size=10),
+        )
+        self.error_lbl.pack(fill="x", pady=(6, 0))
+
+    def _on_focus_out(self, _event=None) -> None:
+        if not self._visible or self._modal_open:
+            return
+        if time.monotonic() - self._opened_at < 0.25:
+            return
+        if self._focus_check_id:
+            self.root.after_cancel(self._focus_check_id)
+        self._focus_check_id = self.root.after(90, self._check_focus_and_hide)
+
+    def _check_focus_and_hide(self) -> None:
+        self._focus_check_id = None
+        if not self._visible or self._modal_open:
+            return
+        try:
+            if self.root.focus_displayof() is None:
+                self.hide()
+        except Exception:
+            self.hide()
+
     def check_updates_async(self, notify_up_to_date: bool = False) -> None:
         def _worker() -> None:
             try:
                 info = check_for_update(ROOT)
             except Exception as exc:
                 if notify_up_to_date:
-                    self.root.after(
-                        0,
-                        lambda: messagebox.showerror(
-                            "JBL PartyBox Controller",
-                            f"Não foi possível verificar atualizações:\n{exc}",
-                        ),
-                    )
+                    self.root.after(0, lambda: self._show_modal_error(f"Não foi possível verificar atualizações:\n{exc}"))
                 return
 
             if info.available:
@@ -177,259 +518,70 @@ class PartyBoxFlyout:
                 short = info.remote_sha[:7]
                 self.root.after(
                     0,
-                    lambda: messagebox.showinfo(
-                        "JBL PartyBox Controller",
-                        f"Você já está na versão mais recente ({short}).",
-                    ),
+                    lambda: self._show_modal_info(f"Você já está na versão mais recente ({short})."),
                 )
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def _show_modal_info(self, text: str) -> None:
+        self._modal_open = True
+        try:
+            messagebox.showinfo("JBL PartyBox Controller", text)
+        finally:
+            self._modal_open = False
+
+    def _show_modal_error(self, text: str) -> None:
+        self._modal_open = True
+        try:
+            messagebox.showerror("JBL PartyBox Controller", text)
+        finally:
+            self._modal_open = False
+
     def _prompt_and_update(self, info: UpdateInfo) -> None:
         local_short = info.local_sha[:7] if info.local_sha else "desconhecida"
         remote_short = info.remote_sha[:7]
-        approved = messagebox.askyesno(
-            "Atualização disponível — JBL PartyBox Controller",
-            (
-                f"Uma nova versão está disponível no GitHub.\n\n"
-                f"Atual: {local_short}\n"
-                f"Nova: {remote_short}\n"
-                f"Novidade: {info.message}\n\n"
-                "Deseja baixar e instalar a atualização automaticamente agora?\n"
-                "O aplicativo será reiniciado ao concluir."
-            ),
-        )
+        self._modal_open = True
+        try:
+            approved = messagebox.askyesno(
+                "Atualização disponível — JBL PartyBox Controller",
+                (
+                    f"Uma nova versão está disponível no GitHub.\n\n"
+                    f"Atual: {local_short}\n"
+                    f"Nova: {remote_short}\n"
+                    f"Novidade: {info.message}\n\n"
+                    "Deseja baixar e instalar a atualização automaticamente agora?\n"
+                    "O aplicativo será reiniciado ao concluir."
+                ),
+            )
+        finally:
+            self._modal_open = False
+
         if not approved:
             return
 
-        self.status_lbl.config(text="Instalando atualização...", fg=self.ACCENT)
+        self.status_lbl.configure(text="Instalando atualização...", text_color=ACCENT_JBL)
 
         def _install() -> None:
             try:
                 apply_update(ROOT, info.remote_sha)
             except Exception as exc:
-                self.root.after(
-                    0,
-                    lambda: messagebox.showerror(
-                        "Erro ao atualizar",
-                        f"Não foi possível instalar a atualização:\n{exc}",
-                    ),
-                )
+                self.root.after(0, lambda: self._show_modal_error(f"Não foi possível instalar a atualização:\n{exc}"))
                 return
             self.root.after(0, self._finish_update_restart)
 
         threading.Thread(target=_install, daemon=True).start()
 
     def _finish_update_restart(self) -> None:
-        if hasattr(self, "_on_restart_requested") and self._on_restart_requested:
+        if self._on_restart_requested:
             self._on_restart_requested()
-
-    def _build_ui(self) -> None:
-        pad = tk.Frame(self.root, bg=self.BG, padx=16, pady=14)
-        pad.pack(fill="both", expand=True)
-
-        self.title_lbl = tk.Label(
-            pad, text="JBL PartyBox Stage 320", fg=self.FG, bg=self.BG, font=("Segoe UI", 11, "bold")
-        )
-        self.title_lbl.pack(anchor="w")
-
-        self.status_lbl = tk.Label(
-            pad, text="Procurando caixa...", fg=self.MUTED, bg=self.BG, font=("Segoe UI", 9)
-        )
-        self.status_lbl.pack(anchor="w", pady=(2, 10))
-
-        # Power row
-        power_row = tk.Frame(pad, bg=self.BG)
-        power_row.pack(fill="x", pady=(0, 10))
-
-        self.on_btn = tk.Button(
-            power_row,
-            text="Ligar",
-            bg=self.GREEN,
-            fg="#ffffff",
-            activebackground="#26a269",
-            activeforeground="#ffffff",
-            relief="flat",
-            font=("Segoe UI", 9, "bold"),
-            cursor="hand2",
-            command=lambda: self._run_action(self.runner.client.power_on()),
-        )
-        self.on_btn.pack(side="left", expand=True, fill="x", padx=(0, 4), ipady=5)
-
-        self.off_btn = tk.Button(
-            power_row,
-            text="Desligar",
-            bg=self.RED,
-            fg="#ffffff",
-            activebackground="#c01c28",
-            activeforeground="#ffffff",
-            relief="flat",
-            font=("Segoe UI", 9, "bold"),
-            cursor="hand2",
-            command=lambda: self._run_action(self.runner.client.power_off()),
-        )
-        self.off_btn.pack(side="left", expand=True, fill="x", padx=(4, 0), ipady=5)
-
-        # Volume card
-        vol_card = tk.Frame(pad, bg=self.CARD, padx=10, pady=8)
-        vol_card.pack(fill="x", pady=(0, 10))
-
-        vol_top = tk.Frame(vol_card, bg=self.CARD)
-        vol_top.pack(fill="x")
-
-        self.mute_btn = tk.Button(
-            vol_top,
-            text="🔊",
-            bg=self.CARD,
-            fg=self.FG,
-            activebackground="#3b3b44",
-            activeforeground=self.FG,
-            relief="flat",
-            font=("Segoe UI", 11),
-            cursor="hand2",
-            command=lambda: self._run_action(self.runner.client.set_mute(None)),
-        )
-        self.mute_btn.pack(side="left")
-
-        self.vol_var = tk.DoubleVar(value=0)
-        style = ttk.Style(self.root)
-        try:
-            style.theme_use("clam")
-        except Exception:
-            pass
-        style.configure("PB.Horizontal.TScale", background=self.CARD, troughcolor="#44444e")
-
-        self.vol_scale = ttk.Scale(
-            vol_top,
-            from_=0,
-            to=VOLUME_MAX,
-            orient="horizontal",
-            variable=self.vol_var,
-            style="PB.Horizontal.TScale",
-            command=self._on_slider_move,
-        )
-        self.vol_scale.pack(side="left", fill="x", expand=True, padx=8)
-
-        self.vol_lbl = tk.Label(
-            vol_top, text="--%", width=4, anchor="e", fg=self.FG, bg=self.CARD, font=("Segoe UI", 9, "bold")
-        )
-        self.vol_lbl.pack(side="right")
-
-        # Media row
-        media_row = tk.Frame(pad, bg=self.BG)
-        media_row.pack(fill="x", pady=(0, 8))
-
-        for text, action in [("⏮", "prev"), ("⏯", "toggle"), ("⏭", "next")]:
-            btn = tk.Button(
-                media_row,
-                text=text,
-                bg=self.CARD,
-                fg=self.FG,
-                activebackground="#3b3b44",
-                activeforeground=self.FG,
-                relief="flat",
-                font=("Segoe UI", 12),
-                cursor="hand2",
-                command=lambda a=action: self._run_action(self.runner.client.media(a)),
-            )
-            btn.pack(side="left", expand=True, fill="x", padx=3, ipady=3)
-
-        # Startup volume & Keep-awake card
-        sv_card = tk.Frame(pad, bg=self.CARD, padx=10, pady=8)
-        sv_card.pack(fill="x", pady=(0, 8))
-
-        self.keep_awake_var = tk.BooleanVar(value=self.runner.client.keep_awake)
-        tk.Checkbutton(
-            sv_card,
-            text="Manter ligada (impedir standby)",
-            variable=self.keep_awake_var,
-            bg=self.CARD,
-            fg=self.FG,
-            selectcolor=self.BG,
-            activebackground=self.CARD,
-            activeforeground=self.FG,
-            font=("Segoe UI", 8, "bold"),
-            command=self._on_keep_awake_toggle,
-        ).pack(anchor="w", pady=(0, 4))
-
-        self.autostart_var = tk.BooleanVar(value=is_windows_autostart_enabled())
-        tk.Checkbutton(
-            sv_card,
-            text="Iniciar com o Windows",
-            variable=self.autostart_var,
-            bg=self.CARD,
-            fg=self.FG,
-            selectcolor=self.BG,
-            activebackground=self.CARD,
-            activeforeground=self.FG,
-            font=("Segoe UI", 8, "bold"),
-            command=self._on_autostart_toggle,
-        ).pack(anchor="w", pady=(0, 4))
-
-        self.sv_enabled_var = tk.BooleanVar(value=self.runner.client.startup_volume_enabled)
-        tk.Checkbutton(
-            sv_card,
-            text="Volume inicial ao conectar",
-            variable=self.sv_enabled_var,
-            bg=self.CARD,
-            fg=self.FG,
-            selectcolor=self.BG,
-            activebackground=self.CARD,
-            activeforeground=self.FG,
-            font=("Segoe UI", 8, "bold"),
-            command=self._on_startup_vol_change,
-        ).pack(anchor="w")
-
-        sv_row = tk.Frame(sv_card, bg=self.CARD)
-        sv_row.pack(fill="x", pady=(4, 0))
-        self.sv_var = tk.DoubleVar(value=self.runner.client.startup_volume_percent)
-        ttk.Scale(
-            sv_row,
-            from_=0,
-            to=100,
-            orient="horizontal",
-            variable=self.sv_var,
-            style="PB.Horizontal.TScale",
-            command=lambda _v: self._on_startup_vol_change(),
-        ).pack(side="left", fill="x", expand=True, padx=(0, 8))
-        self.sv_lbl = tk.Label(
-            sv_row,
-            text=f"{self.runner.client.startup_volume_percent}%",
-            width=4,
-            anchor="e",
-            fg=self.FG,
-            bg=self.CARD,
-            font=("Segoe UI", 9, "bold"),
-        )
-        self.sv_lbl.pack(side="right")
-
-        self.error_lbl = tk.Label(
-            pad, text="", fg="#f66151", bg=self.BG, font=("Segoe UI", 8), wraplength=260, justify="left"
-        )
-        self.error_lbl.pack(anchor="w")
-
-        footer = tk.Frame(pad, bg=self.BG)
-        footer.pack(fill="x", pady=(6, 0))
-        tk.Button(
-            footer,
-            text="Atualizar / Reconectar",
-            bg=self.CARD,
-            fg=self.MUTED,
-            activebackground="#3b3b44",
-            activeforeground=self.FG,
-            relief="flat",
-            font=("Segoe UI", 8),
-            cursor="hand2",
-            command=self._refresh_or_connect,
-        ).pack(side="left", fill="x", expand=True, ipady=3)
 
     def _on_autostart_toggle(self) -> None:
         target = bool(self.autostart_var.get())
         if not set_windows_autostart(target) and sys.platform == "win32":
             self.autostart_var.set(is_windows_autostart_enabled())
-            self.error_lbl.config(text="Não foi possível alterar a inicialização automática no Windows.")
+            self.error_lbl.configure(text="Não foi possível alterar a inicialização automática.")
         else:
-            self.error_lbl.config(text="")
+            self.error_lbl.configure(text="")
 
     def toggle_autostart_from_tray(self) -> None:
         self.autostart_var.set(not bool(self.autostart_var.get()))
@@ -443,19 +595,27 @@ class PartyBoxFlyout:
 
         self.runner.submit(_apply())
 
-    def _on_startup_vol_change(self) -> None:
-        pct = round(float(self.sv_var.get()))
-        self.sv_lbl.config(text=f"{pct}%")
+    def _on_startup_vol_slider(self, value: float) -> None:
+        pct = round(float(value))
+        self.sv_lbl.configure(text=f"{pct}%")
         self.runner.client.update_settings(
             startup_volume_enabled=bool(self.sv_enabled_var.get()),
             startup_volume_percent=pct,
         )
 
-    def _on_slider_move(self, val_str: str) -> None:
+    def _on_startup_vol_change(self) -> None:
+        pct = round(float(self.sv_slider.get()))
+        self.sv_lbl.configure(text=f"{pct}%")
+        self.runner.client.update_settings(
+            startup_volume_enabled=bool(self.sv_enabled_var.get()),
+            startup_volume_percent=pct,
+        )
+
+    def _on_slider_move(self, value: float) -> None:
         if self._updating_slider:
             return
-        level = round(float(val_str))
-        self.vol_lbl.config(text=f"{round((level / VOLUME_MAX) * 100)}%")
+        level = round(float(value))
+        self.vol_lbl.configure(text=f"{round((level / VOLUME_MAX) * 100)}%")
         if self._vol_after_id:
             self.root.after_cancel(self._vol_after_id)
         self._vol_after_id = self.root.after(
@@ -469,7 +629,7 @@ class PartyBoxFlyout:
             self._run_action(self.runner.client.connect())
 
     def _run_action(self, coro) -> None:
-        self.status_lbl.config(text="Enviando comando...")
+        self.status_lbl.configure(text="Enviando comando...", text_color=TEXT_SECONDARY)
 
         def _done(state: dict[str, Any] | None, err: Exception | None) -> None:
             self.root.after(0, lambda: self._apply_state(state or self.runner.client.snapshot(), err))
@@ -481,7 +641,7 @@ class PartyBoxFlyout:
         self.root.after(2500 if self._visible else 6000, self._poll_state)
 
     def _apply_state(self, state: dict[str, Any], err: Exception | None) -> None:
-        self.title_lbl.config(text=state.get("speaker_name") or "JBL PartyBox Stage 320")
+        self.title_lbl.configure(text=state.get("speaker_name") or "JBL PartyBox Stage 320")
         if state.get("connected"):
             bat = state.get("battery")
             charging = state.get("charging")
@@ -489,45 +649,68 @@ class PartyBoxFlyout:
                 bat_str = f"Bateria {bat}%{' ⚡' if charging else ''}"
             else:
                 bat_str = "Na tomada ⚡" if charging else "Conectada"
-            self.status_lbl.config(text=f"Conectada · {bat_str}", fg=self.GREEN)
-            self.mute_btn.config(text="🔇" if state.get("mute") else "🔊")
+            self.status_lbl.configure(text=f"● Conectada · {bat_str}", text_color=GREEN_TEXT)
+
+            muted = bool(state.get("mute"))
+            self.mute_btn.configure(
+                text="Mudo" if muted else "Som",
+                fg_color=RED_BG if muted else BG_BUTTON,
+                text_color=RED_TEXT if muted else TEXT_PRIMARY,
+            )
+
             vol = state.get("volume")
             if vol is not None:
                 self._updating_slider = True
-                self.vol_var.set(vol)
+                self.vol_slider.set(vol)
                 self._updating_slider = False
                 pct = state.get("volume_percent")
-                self.vol_lbl.config(text=f"{pct if pct is not None else round((vol / VOLUME_MAX) * 100)}%")
+                self.vol_lbl.configure(text=f"{pct if pct is not None else round((vol / VOLUME_MAX) * 100)}%")
+
+            playing = state.get("playback_status") == "playing"
+            self.play_btn.configure(text="❚❚" if playing else "▶")
         else:
-            self.status_lbl.config(text="Standby / Desconectada", fg=self.MUTED)
-            self.vol_lbl.config(text="--%")
+            self.status_lbl.configure(text="● Standby / Desconectada", text_color=TEXT_SECONDARY)
+            self.vol_lbl.configure(text="--%")
 
         msg = str(err) if err else (state.get("last_error") if not state.get("connected") else "")
-        self.error_lbl.config(text=msg or "")
+        self.error_lbl.configure(text=msg or "")
         self.on_state_change(state)
 
     def show_near_tray(self) -> None:
         self.root.update_idletasks()
-        w = max(300, self.root.winfo_reqwidth())
-        h = max(250, self.root.winfo_reqheight())
-        sw = self.root.winfo_screenwidth()
-        sh = self.root.winfo_screenheight()
-        x = sw - w - 16
-        y = sh - h - 60
+        w = max(336, self.root.winfo_reqwidth())
+        h = max(340, self.root.winfo_reqheight())
+        work_area = _get_windows_work_area()
+        if work_area:
+            _left, _top, right, bottom = work_area
+            x = max(8, right - w - 12)
+            y = max(8, bottom - h - 12)
+        else:
+            sw = self.root.winfo_screenwidth()
+            sh = self.root.winfo_screenheight()
+            x = max(8, sw - w - 14)
+            y = max(8, sh - h - 64)
+
         self.root.geometry(f"{w}x{h}+{x}+{y}")
         self.root.deiconify()
+        _apply_win11_rounded_corners(self.root)
         self.root.lift()
         self.root.focus_force()
+        self._opened_at = time.monotonic()
         self._visible = True
 
     def hide(self) -> None:
         self._visible = False
+        self._hidden_at = time.monotonic()
         self.root.withdraw()
 
     def toggle(self) -> None:
         if self._visible:
             self.hide()
         else:
+            # Avoid immediately re-opening if a click on the tray icon just triggered FocusOut
+            if time.monotonic() - self._hidden_at < 0.25:
+                return
             self.show_near_tray()
 
     def quit(self) -> None:
