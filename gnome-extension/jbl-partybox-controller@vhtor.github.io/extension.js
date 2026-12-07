@@ -50,7 +50,7 @@ export default class PartyBoxExtension extends Extension {
 
         this._buildMenu();
 
-        this._indicator.menu.connect('open-state-changed', (_menu, isOpen) => {
+        this._menuOpenChangedId = this._indicator.menu.connect('open-state-changed', (_menu, isOpen) => {
             if (isOpen) {
                 this._fetchStatus();
                 this._restartPolling(2000);
@@ -83,6 +83,10 @@ export default class PartyBoxExtension extends Extension {
             this._session = null;
         }
         if (this._indicator) {
+            if (this._menuOpenChangedId) {
+                this._indicator.menu.disconnect(this._menuOpenChangedId);
+                this._menuOpenChangedId = null;
+            }
             this._indicator.destroy();
             this._indicator = null;
         }
