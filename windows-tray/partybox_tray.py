@@ -14,7 +14,7 @@ import time
 import tkinter as tk
 from ctypes import wintypes
 from pathlib import Path
-from tkinter import messagebox
+from tkinter import font as tkfont, messagebox
 from typing import Any, Callable
 
 # Ensure repo root and windows-tray folder are on sys.path when launched directly
@@ -127,15 +127,44 @@ def _apply_win11_rounded_corners(widget: ctk.CTk) -> None:
         pass
 
 
+def _resolve_native_fonts(root: tk.Misc) -> tuple[str, str, str]:
+    """Return (display_font, body_font, small_font) using the native Windows 11/10 system font."""
+    try:
+        available = set(tkfont.families(root))
+    except Exception:
+        available = set()
+
+    try:
+        tk_default = tkfont.nametofont("TkDefaultFont").actual().get("family") or "Segoe UI"
+    except Exception:
+        tk_default = "Segoe UI"
+
+    def _pick(*candidates: str) -> str:
+        for name in candidates:
+            if name and name in available:
+                return name
+        return tk_default
+
+    body = _pick("Segoe UI Variable Text", "Segoe UI Variable", tk_default, "Segoe UI")
+    display = _pick("Segoe UI Variable Display", body)
+    small = _pick("Segoe UI Variable Small", body)
+    return display, body, small
+
+
 def _make_tray_icon(connected: bool = False) -> Image.Image:
     size = 64
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     bg = (255, 85, 0, 255) if connected else (105, 105, 115, 255)
     draw.rounded_rectangle((2, 6, size - 2, size - 6), radius=14, fill=bg)
-    try:
-        font = ImageFont.truetype("arialbd.ttf", 26)
-    except Exception:
+    font = None
+    for font_name in ("segoeuib.ttf", "arialbd.ttf"):
+        try:
+            font = ImageFont.truetype(font_name, 26)
+            break
+        except Exception:
+            continue
+    if font is None:
         font = ImageFont.load_default()
     bbox = draw.textbbox((0, 0), "JBL", font=font)
     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
@@ -235,6 +264,8 @@ class PartyBoxFlyout:
         self.root.after(3000, lambda: self.check_updates_async(notify_up_to_date=False))
 
     def _build_ui(self) -> None:
+        font_display, font_body, font_small = _resolve_native_fonts(self.root)
+
         # Outer frame with subtle 1px border (compact GNOME-like width with comfortable spacing)
         outer = ctk.CTkFrame(
             self.root,
@@ -261,7 +292,7 @@ class PartyBoxFlyout:
             corner_radius=6,
             width=34,
             height=24,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            font=ctk.CTkFont(family=font_display, size=11, weight="bold"),
         )
         badge.pack(side="left", padx=(0, 8))
 
@@ -274,7 +305,7 @@ class PartyBoxFlyout:
             text_color=TEXT_PRIMARY,
             anchor="w",
             height=17,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family=font_display, size=12, weight="bold"),
         )
         self.title_lbl.pack(fill="x")
 
@@ -284,7 +315,7 @@ class PartyBoxFlyout:
             text_color=TEXT_SECONDARY,
             anchor="w",
             height=15,
-            font=ctk.CTkFont(family="Segoe UI", size=10),
+            font=ctk.CTkFont(family=font_small, size=10),
         )
         self.status_lbl.pack(fill="x", pady=(1, 0))
 
@@ -297,7 +328,7 @@ class PartyBoxFlyout:
             fg_color=BG_CARD,
             hover_color=BG_BUTTON_HOVER,
             text_color=TEXT_SECONDARY,
-            font=ctk.CTkFont(family="Segoe UI", size=14),
+            font=ctk.CTkFont(family=font_body, size=14),
             command=self._refresh_or_connect,
         )
         self.refresh_btn.pack(side="right")
@@ -316,7 +347,7 @@ class PartyBoxFlyout:
             fg_color=GREEN_BTN,
             hover_color=GREEN_HOVER,
             text_color="#ffffff",
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            font=ctk.CTkFont(family=font_body, size=11, weight="bold"),
             command=lambda: self._run_action(self.runner.client.power_on()),
         )
         self.on_btn.grid(row=0, column=0, sticky="ew", padx=(0, 5))
@@ -332,7 +363,7 @@ class PartyBoxFlyout:
             border_color=RED_BORDER,
             border_width=1,
             text_color=RED_TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            font=ctk.CTkFont(family=font_body, size=11, weight="bold"),
             command=lambda: self._run_action(self.runner.client.power_off()),
         )
         self.off_btn.grid(row=0, column=1, sticky="ew", padx=(5, 0))
@@ -353,7 +384,7 @@ class PartyBoxFlyout:
             fg_color=BG_BUTTON,
             hover_color=BG_BUTTON_HOVER,
             text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
+            font=ctk.CTkFont(family=font_small, size=10, weight="bold"),
             command=lambda: self._run_action(self.runner.client.set_mute(None)),
         )
         self.mute_btn.pack(side="left")
@@ -380,7 +411,7 @@ class PartyBoxFlyout:
             width=32,
             anchor="e",
             text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            font=ctk.CTkFont(family=font_body, size=11, weight="bold"),
         )
         self.vol_lbl.pack(side="right")
 
@@ -451,7 +482,7 @@ class PartyBoxFlyout:
             button_color="#ffffff",
             fg_color="#3f3f4a",
             text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=11),
+            font=ctk.CTkFont(family=font_body, size=11),
             command=self._on_keep_awake_toggle,
         ).pack(fill="x", pady=(0, 8))
 
@@ -466,7 +497,7 @@ class PartyBoxFlyout:
             button_color="#ffffff",
             fg_color="#3f3f4a",
             text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=11),
+            font=ctk.CTkFont(family=font_body, size=11),
             command=self._on_autostart_toggle,
         ).pack(fill="x", pady=(0, 8))
 
@@ -481,7 +512,7 @@ class PartyBoxFlyout:
             button_color="#ffffff",
             fg_color="#3f3f4a",
             text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=11),
+            font=ctk.CTkFont(family=font_body, size=11),
             command=self._on_startup_vol_change,
         ).pack(fill="x", pady=(0, 8))
 
@@ -510,7 +541,7 @@ class PartyBoxFlyout:
             width=32,
             anchor="e",
             text_color=TEXT_SECONDARY,
-            font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
+            font=ctk.CTkFont(family=font_small, size=10, weight="bold"),
         )
         self.sv_lbl.pack(side="right")
 
@@ -523,7 +554,7 @@ class PartyBoxFlyout:
             justify="left",
             wraplength=260,
             height=1,
-            font=ctk.CTkFont(family="Segoe UI", size=10),
+            font=ctk.CTkFont(family=font_small, size=10),
         )
         self.error_lbl.pack(fill="x", pady=(4, 0))
 
