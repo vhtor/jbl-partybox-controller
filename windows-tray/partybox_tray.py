@@ -12,19 +12,22 @@ import sys
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import ttk
+from tkinter import messagebox, ttk
 from typing import Any, Callable
 
 # Ensure repo root is on sys.path when launched directly
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import pystray
 from PIL import Image, ImageDraw, ImageFont
 
 from partybox.client import PartyBoxClient
 from partybox.protocol import VOLUME_MAX
+from updater import UpdateInfo, apply_update, check_for_update, relaunch_tray
 
 AUTOSTART_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AUTOSTART_VALUE_NAME = "JBLPartyBoxController"
@@ -151,6 +154,75 @@ class PartyBoxFlyout:
         # Connect on startup in background
         self._run_action(self.runner.client.connect())
         self.root.after(4000, self._poll_state)
+        self.root.after(3000, lambda: self.check_updates_async(notify_up_to_date=False))
+
+    def check_updates_async(self, notify_up_to_date: bool = False) -> None:
+        def _worker() -> None:
+            try:
+                info = check_for_update(ROOT)
+            except Exception as exc:
+                if notify_up_to_date:
+                    self.root.after(
+                        0,
+                        lambda: messagebox.showerror(
+                            "JBL PartyBox Controller",
+                            f"Não foi possível verificar atualizações:\n{exc}",
+                        ),
+                    )
+                return
+
+            if info.available:
+                self.root.after(0, lambda: self._prompt_and_update(info))
+            elif notify_up_to_date:
+                short = info.remote_sha[:7]
+                self.root.after(
+                    0,
+                    lambda: messagebox.showinfo(
+                        "JBL PartyBox Controller",
+                        f"Você já está na versão mais recente ({short}).",
+                    ),
+                )
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _prompt_and_update(self, info: UpdateInfo) -> None:
+        local_short = info.local_sha[:7] if info.local_sha else "desconhecida"
+        remote_short = info.remote_sha[:7]
+        approved = messagebox.askyesno(
+            "Atualização disponível — JBL PartyBox Controller",
+            (
+                f"Uma nova versão está disponível no GitHub.\n\n"
+                f"Atual: {local_short}\n"
+                f"Nova: {remote_short}\n"
+                f"Novidade: {info.message}\n\n"
+                "Deseja baixar e instalar a atualização automaticamente agora?\n"
+                "O aplicativo será reiniciado ao concluir."
+            ),
+        )
+        if not approved:
+            return
+
+        self.status_lbl.config(text="Instalando atualização...", fg=self.ACCENT)
+
+        def _install() -> None:
+            try:
+                apply_update(ROOT, info.remote_sha)
+            except Exception as exc:
+                self.root.after(
+                    0,
+                    lambda: messagebox.showerror(
+                        "Erro ao atualizar",
+                        f"Não foi possível instalar a atualização:\n{exc}",
+                    ),
+                )
+                return
+            self.root.after(0, self._finish_update_restart)
+
+        threading.Thread(target=_install, daemon=True).start()
+
+    def _finish_update_restart(self) -> None:
+        if hasattr(self, "_on_restart_requested") and self._on_restart_requested:
+            self._on_restart_requested()
 
     def _build_ui(self) -> None:
         pad = tk.Frame(self.root, bg=self.BG, padx=16, pady=14)
@@ -486,6 +558,15 @@ def main() -> None:
 
     flyout = PartyBoxFlyout(runner, on_state_change)
 
+    def _restart_after_update() -> None:
+        if tray_ref[0]:
+            tray_ref[0].stop()
+        runner.stop()
+        relaunch_tray(Path(__file__).resolve())
+        flyout.root.after(0, flyout.quit)
+
+    flyout._on_restart_requested = _restart_after_update
+
     def run_tray() -> None:
         menu = pystray.Menu(
             pystray.MenuItem("Abrir Controle", lambda: flyout.root.after(0, flyout.toggle), default=True),
@@ -499,6 +580,10 @@ def main() -> None:
                 "Iniciar com o Windows",
                 lambda: flyout.root.after(0, flyout.toggle_autostart_from_tray),
                 checked=lambda _item: bool(flyout.autostart_var.get()),
+            ),
+            pystray.MenuItem(
+                "Buscar atualizações",
+                lambda: flyout.root.after(0, lambda: flyout.check_updates_async(notify_up_to_date=True)),
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Sair", lambda: _exit_all()),
