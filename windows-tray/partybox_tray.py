@@ -273,6 +273,7 @@ class PartyBoxFlyout:
             text="JBL PartyBox Stage 320",
             text_color=TEXT_PRIMARY,
             anchor="w",
+            height=17,
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
         )
         self.title_lbl.pack(fill="x")
@@ -282,9 +283,10 @@ class PartyBoxFlyout:
             text="Procurando caixa...",
             text_color=TEXT_SECONDARY,
             anchor="w",
+            height=15,
             font=ctk.CTkFont(family="Segoe UI", size=10),
         )
-        self.status_lbl.pack(fill="x")
+        self.status_lbl.pack(fill="x", pady=(1, 0))
 
         self.refresh_btn = ctk.CTkButton(
             header,

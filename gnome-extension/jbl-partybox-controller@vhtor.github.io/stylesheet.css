@@ -11,102 +11,194 @@
     opacity: 0.55;
 }
 
-.partybox-header-box {
-    padding: 4px 2px 2px 2px;
-    spacing: 2px;
+.partybox-root-item {
+    padding: 0;
+}
+
+.partybox-container {
+    width: 288px;
+    spacing: 11px;
+    padding: 6px 10px 8px 10px;
+}
+
+.partybox-header-row {
+    spacing: 10px;
+}
+
+.partybox-badge {
+    background-color: #ff5500;
+    color: #ffffff;
+    font-size: 0.85em;
+    font-weight: 800;
+    border-radius: 6px;
+    padding: 4px 7px;
+}
+
+.partybox-title-col {
+    spacing: 1px;
 }
 
 .partybox-title {
     font-weight: 700;
-    font-size: 1.05em;
+    font-size: 1.02em;
+    color: #f4f4f6;
 }
 
 .partybox-subtitle {
-    font-size: 0.88em;
-    opacity: 0.8;
+    font-size: 0.84em;
+    color: #9ca3af;
+}
+
+.partybox-subtitle-connected {
+    color: #34d399;
+}
+
+.partybox-refresh-btn {
+    border-radius: 7px;
+    padding: 6px;
+    background-color: rgba(255, 255, 255, 0.07);
+    color: #9ca3af;
+}
+
+.partybox-refresh-btn:hover {
+    background-color: rgba(255, 255, 255, 0.16);
+    color: #f4f4f6;
 }
 
 .partybox-button-row {
-    spacing: 8px;
-    padding: 2px 0;
+    spacing: 10px;
 }
 
 .partybox-btn {
     border-radius: 8px;
-    padding: 7px 14px;
-    font-weight: 600;
-    background-color: rgba(255, 255, 255, 0.1);
-}
-
-.partybox-btn:hover {
-    background-color: rgba(255, 255, 255, 0.18);
-}
-
-.partybox-btn:active {
-    background-color: rgba(255, 255, 255, 0.25);
+    padding: 8px 12px;
+    font-size: 0.94em;
+    font-weight: 700;
 }
 
 .partybox-btn-on {
-    background-color: rgba(46, 194, 126, 0.28);
+    background-color: #16a34a;
+    color: #ffffff;
 }
 
 .partybox-btn-on:hover {
-    background-color: rgba(46, 194, 126, 0.42);
+    background-color: #15803d;
 }
 
 .partybox-btn-off {
-    background-color: rgba(224, 27, 36, 0.24);
+    background-color: #3a1d22;
+    border: 1px solid #7f1d1d;
+    color: #fca5a5;
 }
 
 .partybox-btn-off:hover {
-    background-color: rgba(224, 27, 36, 0.38);
+    background-color: #7f1d1d;
+    color: #ffffff;
 }
 
-.partybox-volume-row {
+.partybox-card {
+    background-color: rgba(255, 255, 255, 0.06);
+    border-radius: 10px;
+    padding: 9px 11px;
+}
+
+.partybox-volume-card {
     spacing: 10px;
-    min-width: 240px;
 }
 
 .partybox-mute-btn {
-    border-radius: 999px;
-    padding: 6px;
-    background-color: rgba(255, 255, 255, 0.08);
+    border-radius: 6px;
+    padding: 5px 8px;
+    background-color: rgba(255, 255, 255, 0.09);
+    color: #f4f4f6;
 }
 
 .partybox-mute-btn:hover {
     background-color: rgba(255, 255, 255, 0.18);
 }
 
+.partybox-mute-btn-muted {
+    background-color: #3a1d22;
+    color: #fca5a5;
+}
+
+.partybox-slider {
+    -barlevel-active-background-color: #ff5500;
+    -barlevel-active-border-color: #ff5500;
+}
+
 .partybox-vol-label {
-    min-width: 38px;
+    min-width: 36px;
     text-align: right;
-    font-size: 0.9em;
-    font-weight: 600;
+    font-size: 0.92em;
+    font-weight: 700;
+    color: #f4f4f6;
 }
 
 .partybox-media-row {
-    spacing: 10px;
-    padding: 2px 0;
+    spacing: 8px;
 }
 
 .partybox-media-btn {
-    border-radius: 999px;
-    padding: 8px 14px;
-    background-color: rgba(255, 255, 255, 0.1);
+    border-radius: 8px;
+    padding: 8px 0;
+    background-color: rgba(255, 255, 255, 0.06);
+    color: #f4f4f6;
+}
+
+.partybox-media-btn-primary {
+    background-color: rgba(255, 255, 255, 0.11);
 }
 
 .partybox-media-btn:hover {
-    background-color: rgba(255, 255, 255, 0.2);
+    background-color: rgba(255, 255, 255, 0.18);
 }
 
 .partybox-track-label {
-    font-size: 0.85em;
-    opacity: 0.78;
-    max-width: 240px;
+    font-size: 0.84em;
+    color: #9ca3af;
+    max-width: 268px;
+}
+
+.partybox-settings-card {
+    spacing: 7px;
+    padding: 10px 12px;
+}
+
+.partybox-switch-row {
+    border-radius: 6px;
+    padding: 2px 0;
+}
+
+.partybox-switch-row:hover {
+    background-color: rgba(255, 255, 255, 0.04);
+}
+
+.partybox-switch-row-box {
+    spacing: 10px;
+}
+
+.partybox-switch-label {
+    font-size: 0.92em;
+    color: #f4f4f6;
+}
+
+.partybox-startup-slider-row {
+    spacing: 8px;
+    padding-top: 2px;
+}
+
+.partybox-startup-vol-label {
+    min-width: 34px;
+    text-align: right;
+    font-size: 0.88em;
+    font-weight: 700;
+    color: #9ca3af;
 }
 
 .partybox-error-label {
-    font-size: 0.82em;
-    color: #f66151;
-    max-width: 240px;
+    font-size: 0.84em;
+    color: #f87171;
+    max-width: 268px;
+    padding-top: 2px;
 }

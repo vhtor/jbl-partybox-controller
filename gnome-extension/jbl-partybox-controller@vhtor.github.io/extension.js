@@ -19,45 +19,39 @@ const VOLUME_MAX = 32;
 
 const TRANSLATIONS = {
     en: {
-        checkingDaemon: 'Checking daemon...',
+        checkingDaemon: 'Checking service...',
         powerOn: 'Power On',
         powerOff: 'Power Off',
         keepAwake: 'Keep awake',
-        startupVolumeOff: 'Startup volume · Off',
-        startupVolumePct: pct => `Startup volume · ${pct}%`,
-        applyOnConnect: 'Apply on connect',
-        refreshReconnect: 'Refresh / Reconnect',
+        startupVolumeOnConnect: 'Startup volume on connect',
         sendingCommand: 'Sending command...',
         daemonOffline: 'Local service offline',
         daemonOfflineHint: 'Start partybox-daemon (systemctl --user start partybox-daemon).',
         batteryPct: (pct, charging) => `Battery ${pct}%${charging ? ' ⚡' : ''}`,
         onAcPower: 'On AC power ⚡',
-        connected: 'Connected',
-        connectedWith: detail => `Connected · ${detail}`,
+        connected: '● Connected',
+        connectedWith: detail => `● Connected · ${detail}`,
         muted: 'Muted',
-        standbyDisconnected: 'Standby / Disconnected',
+        standbyDisconnected: '● Standby / Disconnected',
         errBluetoothOff: 'Bluetooth is off or unavailable on this computer.',
         errSpeakerOff: 'Speaker is completely powered off. Turn it on physically.',
         errConnectFailed: 'Could not connect to the speaker. Make sure it is on and disconnected from the JBL app.',
     },
     pt_BR: {
-        checkingDaemon: 'Verificando daemon...',
+        checkingDaemon: 'Procurando caixa...',
         powerOn: 'Ligar',
         powerOff: 'Desligar',
         keepAwake: 'Manter ligada',
-        startupVolumeOff: 'Volume inicial · Desativado',
-        startupVolumePct: pct => `Volume inicial · ${pct}%`,
-        applyOnConnect: 'Aplicar ao conectar',
-        refreshReconnect: 'Atualizar / Reconectar',
+        startupVolumeOnConnect: 'Volume inicial ao conectar',
         sendingCommand: 'Enviando comando...',
         daemonOffline: 'Serviço local desligado',
         daemonOfflineHint: 'Inicie o partybox-daemon (systemctl --user start partybox-daemon).',
         batteryPct: (pct, charging) => `Bateria ${pct}%${charging ? ' ⚡' : ''}`,
         onAcPower: 'Na tomada ⚡',
-        connected: 'Conectada',
-        connectedWith: detail => `Conectada · ${detail}`,
+        connected: '● Conectada',
+        connectedWith: detail => `● Conectada · ${detail}`,
         muted: 'Mudo',
-        standbyDisconnected: 'Standby / Desconectada',
+        standbyDisconnected: '● Standby / Desconectada',
         errBluetoothOff: 'Bluetooth desligado ou indisponível neste computador.',
         errSpeakerOff: 'A caixa está totalmente desligada, ligue-a fisicamente.',
         errConnectFailed: 'Não foi possível conectar à caixa. Verifique se ela está ligada e desconectada do app JBL.',
@@ -124,24 +118,70 @@ class PartyBoxIndicator extends PanelMenu.Button {
     }
 
     _buildMenu() {
-        const menu = this.menu;
-
-        // Header: speaker name + status/battery
-        const headerItem = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
-        const headerBox = new St.BoxLayout({
-            orientation: Clutter.Orientation.VERTICAL,
-            style_class: 'partybox-header-box',
+        const rootItem = new PopupMenu.PopupBaseMenuItem({
+            reactive: false,
+            can_focus: false,
+            style_class: 'partybox-root-item',
         });
-        this._titleLabel = new St.Label({text: 'JBL PartyBox Stage 320', style_class: 'partybox-title'});
-        this._subtitleLabel = new St.Label({text: this._str.checkingDaemon, style_class: 'partybox-subtitle'});
-        headerBox.add_child(this._titleLabel);
-        headerBox.add_child(this._subtitleLabel);
-        headerItem.add_child(headerBox);
-        menu.addMenuItem(headerItem);
+
+        const container = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            style_class: 'partybox-container',
+            x_expand: true,
+        });
+
+        // Header: JBL badge + title/status (tight spacing) + compact refresh button
+        const headerRow = new St.BoxLayout({
+            style_class: 'partybox-header-row',
+            x_expand: true,
+        });
+
+        const badge = new St.Label({
+            text: 'JBL',
+            style_class: 'partybox-badge',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        const titleCol = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            style_class: 'partybox-title-col',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._titleLabel = new St.Label({
+            text: 'JBL PartyBox Stage 320',
+            style_class: 'partybox-title',
+        });
+        this._subtitleLabel = new St.Label({
+            text: this._str.checkingDaemon,
+            style_class: 'partybox-subtitle',
+        });
+        titleCol.add_child(this._titleLabel);
+        titleCol.add_child(this._subtitleLabel);
+
+        const refreshBtn = new St.Button({
+            child: new St.Icon({icon_name: 'view-refresh-symbolic', icon_size: 15}),
+            style_class: 'partybox-refresh-btn',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        refreshBtn.connect('clicked', () => {
+            if (this._state && this._state.connected)
+                this._sendCommand('POST', '/refresh');
+            else
+                this._sendCommand('POST', '/connect');
+        });
+
+        headerRow.add_child(badge);
+        headerRow.add_child(titleCol);
+        headerRow.add_child(refreshBtn);
+        container.add_child(headerRow);
 
         // Power row: Power On / Power Off
-        const powerItem = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
-        const powerRow = new St.BoxLayout({style_class: 'partybox-button-row', x_expand: true});
+        const powerRow = new St.BoxLayout({
+            style_class: 'partybox-button-row',
+            homogeneous: true,
+            x_expand: true,
+        });
 
         const powerOnBtn = new St.Button({
             label: this._str.powerOn,
@@ -159,24 +199,24 @@ class PartyBoxIndicator extends PanelMenu.Button {
 
         powerRow.add_child(powerOnBtn);
         powerRow.add_child(powerOffBtn);
-        powerItem.add_child(powerRow);
-        menu.addMenuItem(powerItem);
+        container.add_child(powerRow);
 
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        // Volume card
+        const volCard = new St.BoxLayout({
+            style_class: 'partybox-card partybox-volume-card',
+            x_expand: true,
+        });
 
-        // Volume slider + mute toggle
-        const volItem = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
-        const volRow = new St.BoxLayout({style_class: 'partybox-volume-row', x_expand: true});
-
-        this._muteIcon = new St.Icon({icon_name: 'audio-volume-high-symbolic', icon_size: 16});
-        const muteBtn = new St.Button({
+        this._muteIcon = new St.Icon({icon_name: 'audio-volume-high-symbolic', icon_size: 15});
+        this._muteBtn = new St.Button({
             child: this._muteIcon,
             style_class: 'partybox-mute-btn',
             y_align: Clutter.ActorAlign.CENTER,
         });
-        muteBtn.connect('clicked', () => this._sendCommand('POST', '/mute', {}));
+        this._muteBtn.connect('clicked', () => this._sendCommand('POST', '/mute', {}));
 
         this._slider = new Slider.Slider(0);
+        this._slider.add_style_class_name('partybox-slider');
         this._slider.x_expand = true;
         this._slider.connect('notify::value', () => {
             if (this._updatingSlider)
@@ -192,92 +232,80 @@ class PartyBoxIndicator extends PanelMenu.Button {
             style_class: 'partybox-vol-label',
         });
 
-        volRow.add_child(muteBtn);
-        volRow.add_child(this._slider);
-        volRow.add_child(this._volLabel);
-        volItem.add_child(volRow);
-        menu.addMenuItem(volItem);
+        volCard.add_child(this._muteBtn);
+        volCard.add_child(this._slider);
+        volCard.add_child(this._volLabel);
+        container.add_child(volCard);
 
-        // Media controls row
-        const mediaItem = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
-        const mediaBox = new St.BoxLayout({
-            orientation: Clutter.Orientation.VERTICAL,
-            x_expand: true,
-            style_class: 'partybox-media-row',
-        });
-
+        // Media controls row (3 equal-width buttons)
         const mediaRow = new St.BoxLayout({
             style_class: 'partybox-media-row',
-            x_align: Clutter.ActorAlign.CENTER,
+            homogeneous: true,
             x_expand: true,
         });
 
         const prevBtn = new St.Button({
             child: new St.Icon({icon_name: 'media-skip-backward-symbolic', icon_size: 16}),
             style_class: 'partybox-media-btn',
+            x_expand: true,
         });
         prevBtn.connect('clicked', () => this._sendCommand('POST', '/media', {action: 'prev'}));
 
         this._playPauseIcon = new St.Icon({icon_name: 'media-playback-start-symbolic', icon_size: 16});
         const playPauseBtn = new St.Button({
             child: this._playPauseIcon,
-            style_class: 'partybox-media-btn',
+            style_class: 'partybox-media-btn partybox-media-btn-primary',
+            x_expand: true,
         });
         playPauseBtn.connect('clicked', () => this._sendCommand('POST', '/media', {action: 'toggle'}));
 
         const nextBtn = new St.Button({
             child: new St.Icon({icon_name: 'media-skip-forward-symbolic', icon_size: 16}),
             style_class: 'partybox-media-btn',
+            x_expand: true,
         });
         nextBtn.connect('clicked', () => this._sendCommand('POST', '/media', {action: 'next'}));
 
         mediaRow.add_child(prevBtn);
         mediaRow.add_child(playPauseBtn);
         mediaRow.add_child(nextBtn);
-        mediaBox.add_child(mediaRow);
+        container.add_child(mediaRow);
 
-        this._trackLabel = new St.Label({text: '', style_class: 'partybox-track-label', visible: false});
+        this._trackLabel = new St.Label({
+            text: '',
+            style_class: 'partybox-track-label',
+            visible: false,
+            x_align: Clutter.ActorAlign.CENTER,
+        });
         this._trackLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-        mediaBox.add_child(this._trackLabel);
+        container.add_child(this._trackLabel);
 
-        mediaItem.add_child(mediaBox);
-        menu.addMenuItem(mediaItem);
-
-        // Error label (hidden unless needed)
-        this._errorItem = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
-        this._errorItem.visible = false;
-        this._errorLabel = new St.Label({text: '', style_class: 'partybox-error-label'});
-        this._errorLabel.clutter_text.line_wrap = true;
-        this._errorLabel.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
-        this._errorItem.add_child(this._errorLabel);
-        menu.addMenuItem(this._errorItem);
-
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-
-        // Keep-awake toggle (audio pulse every 15m + BLE auto-wake)
-        this._keepAwakeSwitch = new PopupMenu.PopupSwitchMenuItem(this._str.keepAwake, false);
-        this._keepAwakeSwitch.connect('toggled', (_item, state) => {
-            if (this._updatingStartupControls)
-                return;
-            this._sendCommand('POST', '/settings', {keep_awake: state});
+        // Settings card (direct switches + startup volume slider)
+        const settingsCard = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            style_class: 'partybox-card partybox-settings-card',
+            x_expand: true,
         });
-        menu.addMenuItem(this._keepAwakeSwitch);
 
-        // Startup volume submenu (applied whenever the speaker connects)
-        this._startupSubMenu = new PopupMenu.PopupSubMenuMenuItem(this._str.startupVolumeOff);
+        this._keepAwakeSwitch = new PopupMenu.Switch(false);
+        this._keepAwakeSwitch.reactive = false;
+        settingsCard.add_child(this._makeSwitchRow(this._str.keepAwake, this._keepAwakeSwitch, nextState => {
+            this._sendCommand('POST', '/settings', {keep_awake: nextState});
+        }));
 
-        this._startupSwitch = new PopupMenu.PopupSwitchMenuItem(this._str.applyOnConnect, false);
-        this._startupSwitch.connect('toggled', (_item, state) => {
-            if (this._updatingStartupControls)
-                return;
-            this._sendCommand('POST', '/settings', {startup_volume_enabled: state});
+        this._startupSwitch = new PopupMenu.Switch(false);
+        this._startupSwitch.reactive = false;
+        settingsCard.add_child(this._makeSwitchRow(this._str.startupVolumeOnConnect, this._startupSwitch, nextState => {
+            this._sendCommand('POST', '/settings', {startup_volume_enabled: nextState});
+        }));
+
+        const startupVolRow = new St.BoxLayout({
+            style_class: 'partybox-startup-slider-row',
+            x_expand: true,
         });
-        this._startupSubMenu.menu.addMenuItem(this._startupSwitch);
-
-        const startupVolItem = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
-        const startupVolRow = new St.BoxLayout({style_class: 'partybox-volume-row', x_expand: true});
 
         this._startupSlider = new Slider.Slider(0.7);
+        this._startupSlider.add_style_class_name('partybox-slider');
         this._startupSlider.x_expand = true;
         this._startupSlider.connect('notify::value', () => {
             if (this._updatingStartupControls)
@@ -290,25 +318,58 @@ class PartyBoxIndicator extends PanelMenu.Button {
         this._startupVolLabel = new St.Label({
             text: '70%',
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'partybox-vol-label',
+            style_class: 'partybox-startup-vol-label',
         });
 
         startupVolRow.add_child(this._startupSlider);
         startupVolRow.add_child(this._startupVolLabel);
-        startupVolItem.add_child(startupVolRow);
-        this._startupSubMenu.menu.addMenuItem(startupVolItem);
+        settingsCard.add_child(startupVolRow);
 
-        menu.addMenuItem(this._startupSubMenu);
+        container.add_child(settingsCard);
 
-        // Refresh / Reconnect action
-        const refreshItem = new PopupMenu.PopupMenuItem(this._str.refreshReconnect);
-        refreshItem.connect('activate', () => {
-            if (this._state && this._state.connected)
-                this._sendCommand('POST', '/refresh');
-            else
-                this._sendCommand('POST', '/connect');
+        // Error label (hidden unless needed)
+        this._errorLabel = new St.Label({
+            text: '',
+            style_class: 'partybox-error-label',
+            visible: false,
         });
-        menu.addMenuItem(refreshItem);
+        this._errorLabel.clutter_text.line_wrap = true;
+        this._errorLabel.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        container.add_child(this._errorLabel);
+
+        rootItem.add_child(container);
+        this.menu.addMenuItem(rootItem);
+    }
+
+    _makeSwitchRow(labelText, switchWidget, onToggle) {
+        const rowBox = new St.BoxLayout({
+            style_class: 'partybox-switch-row-box',
+            x_expand: true,
+        });
+        const lbl = new St.Label({
+            text: labelText,
+            style_class: 'partybox-switch-label',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        switchWidget.y_align = Clutter.ActorAlign.CENTER;
+        rowBox.add_child(lbl);
+        rowBox.add_child(switchWidget);
+
+        const btn = new St.Button({
+            child: rowBox,
+            style_class: 'partybox-switch-row',
+            x_expand: true,
+        });
+        btn.connect('clicked', () => {
+            if (this._updatingStartupControls)
+                return;
+            const nextState = !switchWidget.state;
+            switchWidget.state = nextState;
+            onToggle(nextState);
+        });
+        return btn;
     }
 
     _restartPolling(intervalMs) {
@@ -382,6 +443,7 @@ class PartyBoxIndicator extends PanelMenu.Button {
 
     _sendCommand(method, path, payload = null) {
         this._busy = true;
+        this._subtitleLabel.remove_style_class_name('partybox-subtitle-connected');
         this._subtitleLabel.text = this._str.sendingCommand;
         this._request(method, path, payload, (err, data) => {
             this._busy = false;
@@ -397,9 +459,10 @@ class PartyBoxIndicator extends PanelMenu.Button {
         this._state = null;
         this._panelIcon.add_style_class_name('partybox-panel-disconnected');
         this._panelLabel.text = '';
+        this._subtitleLabel.remove_style_class_name('partybox-subtitle-connected');
         this._subtitleLabel.text = this._str.daemonOffline;
         this._errorLabel.text = this._str.daemonOfflineHint;
-        this._errorItem.visible = true;
+        this._errorLabel.visible = true;
     }
 
     _applyState(state, errorText = null) {
@@ -410,18 +473,26 @@ class PartyBoxIndicator extends PanelMenu.Button {
 
         if (state.connected) {
             this._panelIcon.remove_style_class_name('partybox-panel-disconnected');
-            const batStr = state.battery !== null && state.battery !== undefined
-                ? this._str.batteryPct(state.battery, state.charging)
-                : (state.charging ? this._str.onAcPower : this._str.connected);
-            this._subtitleLabel.text = this._str.connectedWith(batStr);
+            this._subtitleLabel.add_style_class_name('partybox-subtitle-connected');
+            if (state.battery !== null && state.battery !== undefined) {
+                this._subtitleLabel.text = this._str.connectedWith(
+                    this._str.batteryPct(state.battery, state.charging)
+                );
+            } else if (state.charging) {
+                this._subtitleLabel.text = this._str.connectedWith(this._str.onAcPower);
+            } else {
+                this._subtitleLabel.text = this._str.connected;
+            }
 
             if (state.mute) {
                 this._panelIcon.gicon = this._jblMutedIcon;
                 this._muteIcon.icon_name = 'audio-volume-muted-symbolic';
+                this._muteBtn.add_style_class_name('partybox-mute-btn-muted');
                 this._panelLabel.text = this._str.muted;
             } else {
                 this._panelIcon.gicon = this._jblIcon;
                 this._muteIcon.icon_name = 'audio-volume-high-symbolic';
+                this._muteBtn.remove_style_class_name('partybox-mute-btn-muted');
                 this._panelLabel.text = state.volume_percent !== null && state.volume_percent !== undefined
                     ? `${state.volume_percent}%`
                     : '';
@@ -448,7 +519,11 @@ class PartyBoxIndicator extends PanelMenu.Button {
         } else {
             this._panelIcon.gicon = this._jblIcon;
             this._panelIcon.add_style_class_name('partybox-panel-disconnected');
+            this._muteBtn.remove_style_class_name('partybox-mute-btn-muted');
+            this._muteIcon.icon_name = 'audio-volume-high-symbolic';
+            this._playPauseIcon.icon_name = 'media-playback-start-symbolic';
             this._panelLabel.text = '';
+            this._subtitleLabel.remove_style_class_name('partybox-subtitle-connected');
             this._subtitleLabel.text = this._str.standbyDisconnected;
             this._volLabel.text = '--%';
             this._trackLabel.visible = false;
@@ -462,9 +537,9 @@ class PartyBoxIndicator extends PanelMenu.Button {
         const errMsg = localizedCodeErr || errorText || state.last_error;
         if (errMsg && !state.connected) {
             this._errorLabel.text = errMsg;
-            this._errorItem.visible = true;
+            this._errorLabel.visible = true;
         } else {
-            this._errorItem.visible = false;
+            this._errorLabel.visible = false;
         }
 
         if (
@@ -475,13 +550,10 @@ class PartyBoxIndicator extends PanelMenu.Button {
             const enabled = Boolean(state.startup_volume_enabled);
             const pct = state.startup_volume_percent ?? 70;
             this._updatingStartupControls = true;
-            this._keepAwakeSwitch.setToggleState(Boolean(state.keep_awake));
-            this._startupSwitch.setToggleState(enabled);
+            this._keepAwakeSwitch.state = Boolean(state.keep_awake);
+            this._startupSwitch.state = enabled;
             this._startupSlider.value = pct / 100.0;
             this._startupVolLabel.text = `${pct}%`;
-            this._startupSubMenu.label.text = enabled
-                ? this._str.startupVolumePct(pct)
-                : this._str.startupVolumeOff;
             this._updatingStartupControls = false;
         }
     }
