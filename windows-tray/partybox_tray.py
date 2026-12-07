@@ -52,6 +52,8 @@ RED_BG = "#3a1d22"
 RED_BORDER = "#7f1d1d"
 RED_HOVER = "#7f1d1d"
 RED_TEXT = "#fca5a5"
+BG_DISABLED = "#222228"
+TEXT_DISABLED = "#6b7280"
 
 
 def _autostart_command() -> str:
@@ -435,23 +437,15 @@ class PartyBoxFlyout:
         )
         self.vol_plus_btn.pack(side="left", padx=(0, 5))
 
-        self.vol_entry = ctk.CTkEntry(
+        self.vol_lbl = ctk.CTkLabel(
             vol_inner,
-            width=42,
-            height=24,
-            corner_radius=6,
-            fg_color=BG_BUTTON,
-            border_color=BORDER_SUBTLE,
-            border_width=1,
+            text="--%",
+            width=34,
+            anchor="e",
             text_color=TEXT_PRIMARY,
-            justify="center",
-            font=ctk.CTkFont(family=font_small, size=10, weight="bold"),
+            font=ctk.CTkFont(family=font_body, size=11, weight="bold"),
         )
-        self.vol_entry.insert(0, "--%")
-        self.vol_entry.bind("<FocusIn>", lambda _e: self._on_pct_entry_focus_in(self.vol_entry))
-        self.vol_entry.bind("<Return>", lambda _e: self._commit_vol_entry())
-        self.vol_entry.bind("<FocusOut>", lambda _e: self._commit_vol_entry(from_blur=True))
-        self.vol_entry.pack(side="right")
+        self.vol_lbl.pack(side="right")
 
         # Media row (crisp supersampled icons)
         self._icon_prev = _make_media_icon("prev", display_size=14)
@@ -510,7 +504,7 @@ class PartyBoxFlyout:
         settings_inner.pack(fill="x", padx=12, pady=10)
 
         self.keep_awake_var = ctk.BooleanVar(value=self.runner.client.keep_awake)
-        ctk.CTkSwitch(
+        self.keep_awake_switch = ctk.CTkSwitch(
             settings_inner,
             text="Manter ligada",
             variable=self.keep_awake_var,
@@ -522,10 +516,11 @@ class PartyBoxFlyout:
             text_color=TEXT_PRIMARY,
             font=ctk.CTkFont(family=font_body, size=11),
             command=self._on_keep_awake_toggle,
-        ).pack(fill="x", pady=(0, 8))
+        )
+        self.keep_awake_switch.pack(fill="x", pady=(0, 8))
 
         self.autostart_var = ctk.BooleanVar(value=is_windows_autostart_enabled())
-        ctk.CTkSwitch(
+        self.autostart_switch = ctk.CTkSwitch(
             settings_inner,
             text="Iniciar com o Windows",
             variable=self.autostart_var,
@@ -537,10 +532,11 @@ class PartyBoxFlyout:
             text_color=TEXT_PRIMARY,
             font=ctk.CTkFont(family=font_body, size=11),
             command=self._on_autostart_toggle,
-        ).pack(fill="x", pady=(0, 8))
+        )
+        self.autostart_switch.pack(fill="x", pady=(0, 8))
 
         self.sv_enabled_var = ctk.BooleanVar(value=self.runner.client.startup_volume_enabled)
-        ctk.CTkSwitch(
+        self.sv_enabled_switch = ctk.CTkSwitch(
             settings_inner,
             text="Volume inicial ao conectar",
             variable=self.sv_enabled_var,
@@ -552,7 +548,8 @@ class PartyBoxFlyout:
             text_color=TEXT_PRIMARY,
             font=ctk.CTkFont(family=font_body, size=11),
             command=self._on_startup_vol_change,
-        ).pack(fill="x", pady=(0, 8))
+        )
+        self.sv_enabled_switch.pack(fill="x", pady=(0, 8))
 
         sv_row = ctk.CTkFrame(settings_inner, fg_color="transparent")
         sv_row.pack(fill="x")
@@ -604,23 +601,15 @@ class PartyBoxFlyout:
         )
         self.sv_plus_btn.pack(side="left", padx=(0, 5))
 
-        self.sv_entry = ctk.CTkEntry(
+        self.sv_lbl = ctk.CTkLabel(
             sv_row,
-            width=42,
-            height=22,
-            corner_radius=6,
-            fg_color=BG_BUTTON,
-            border_color=BORDER_SUBTLE,
-            border_width=1,
+            text=f"{init_sv_pct}%",
+            width=34,
+            anchor="e",
             text_color=TEXT_SECONDARY,
-            justify="center",
             font=ctk.CTkFont(family=font_small, size=10, weight="bold"),
         )
-        self.sv_entry.insert(0, f"{init_sv_pct}%")
-        self.sv_entry.bind("<FocusIn>", lambda _e: self._on_pct_entry_focus_in(self.sv_entry))
-        self.sv_entry.bind("<Return>", lambda _e: self._commit_sv_entry())
-        self.sv_entry.bind("<FocusOut>", lambda _e: self._commit_sv_entry(from_blur=True))
-        self.sv_entry.pack(side="right")
+        self.sv_lbl.pack(side="right")
 
         # Error line (collapsed when empty)
         self.error_lbl = ctk.CTkLabel(
@@ -635,41 +624,74 @@ class PartyBoxFlyout:
         )
         self.error_lbl.pack(fill="x", pady=(4, 0))
 
-        self._lockable_widgets = [
-            self.refresh_btn,
-            self.on_btn,
-            self.off_btn,
-            self.mute_btn,
-            self.vol_slider,
-            self.vol_minus_btn,
-            self.vol_plus_btn,
-            self.vol_entry,
-            self.prev_btn,
-            self.play_btn,
-            self.next_btn,
-            self.sv_slider,
-            self.sv_minus_btn,
-            self.sv_plus_btn,
-            self.sv_entry,
+        self._lockable_buttons = [
+            (self.refresh_btn, BG_CARD, TEXT_SECONDARY),
+            (self.mute_btn, BG_BUTTON, TEXT_PRIMARY),
+            (self.vol_minus_btn, BG_BUTTON, TEXT_PRIMARY),
+            (self.vol_plus_btn, BG_BUTTON, TEXT_PRIMARY),
+            (self.prev_btn, BG_CARD, TEXT_PRIMARY),
+            (self.play_btn, BG_BUTTON, TEXT_PRIMARY),
+            (self.next_btn, BG_CARD, TEXT_PRIMARY),
+            (self.sv_minus_btn, BG_BUTTON, TEXT_PRIMARY),
+            (self.sv_plus_btn, BG_BUTTON, TEXT_PRIMARY),
         ]
+        self._lockable_sliders = [self.vol_slider, self.sv_slider]
+        self._lockable_switches = [self.keep_awake_switch, self.autostart_switch, self.sv_enabled_switch]
 
     def _set_power_busy(self, busy: bool, mode: str | None = None) -> None:
         self._power_busy = busy
         state = "disabled" if busy else "normal"
-        for widget in self._lockable_widgets:
-            try:
-                widget.configure(state=state)
-            except Exception:
-                pass
+        for btn, normal_bg, normal_fg in self._lockable_buttons:
+            btn.configure(
+                state=state,
+                fg_color=BG_DISABLED if busy else normal_bg,
+                text_color=TEXT_DISABLED if busy else normal_fg,
+                text_color_disabled=TEXT_DISABLED,
+            )
+        for slider in self._lockable_sliders:
+            slider.configure(
+                state=state,
+                progress_color="#4b5563" if busy else ACCENT_JBL,
+                button_color="#6b7280" if busy else "#ffffff",
+            )
+        for sw in self._lockable_switches:
+            sw.configure(
+                state=state,
+                text_color=TEXT_DISABLED if busy else TEXT_PRIMARY,
+                progress_color="#4b5563" if busy else ACCENT_JBL,
+            )
+
         if busy:
-            self.on_btn.configure(text="Ligando..." if mode == "on" else "Ligar")
-            self.off_btn.configure(text="Desligando..." if mode == "off" else "Desligar")
+            self.on_btn.configure(
+                state="disabled",
+                text="Ligando..." if mode == "on" else "Ligar",
+                fg_color="#14532d" if mode == "on" else BG_DISABLED,
+                text_color_disabled="#86efac" if mode == "on" else TEXT_DISABLED,
+            )
+            self.off_btn.configure(
+                state="disabled",
+                text="Desligando..." if mode == "off" else "Desligar",
+                fg_color="#451a1f" if mode == "off" else BG_DISABLED,
+                border_color="#7f1d1d" if mode == "off" else BORDER_SUBTLE,
+                text_color_disabled=RED_TEXT if mode == "off" else TEXT_DISABLED,
+            )
             status_msg = "● Ligando caixa..." if mode == "on" else "● Desligando caixa..."
             self.status_lbl.configure(text=status_msg, text_color=ACCENT_JBL)
             self.error_lbl.configure(text="")
         else:
-            self.on_btn.configure(text="Ligar")
-            self.off_btn.configure(text="Desligar")
+            self.on_btn.configure(
+                state="normal",
+                text="Ligar",
+                fg_color=GREEN_BTN,
+                text_color="#ffffff",
+            )
+            self.off_btn.configure(
+                state="normal",
+                text="Desligar",
+                fg_color=RED_BG,
+                border_color=RED_BORDER,
+                text_color=RED_TEXT,
+            )
 
     def _run_power_action(self, mode: str) -> None:
         if self._power_busy:
@@ -797,106 +819,60 @@ class PartyBoxFlyout:
 
         self.runner.submit(_apply())
 
-    def _set_entry_text(self, entry: ctk.CTkEntry, text: str) -> None:
-        entry.delete(0, "end")
-        entry.insert(0, text)
-
-    def _entry_is_focused(self, entry: ctk.CTkEntry) -> bool:
-        try:
-            focused = self.root.focus_get()
-            return focused is not None and (focused == entry or getattr(entry, "_entry", None) == focused)
-        except Exception:
-            return False
-
-    def _on_pct_entry_focus_in(self, entry: ctk.CTkEntry) -> None:
-        raw = entry.get().replace("%", "").replace("-", "").strip()
-        self._set_entry_text(entry, raw)
-        entry.select_range(0, "end")
-
-    def _parse_pct(self, raw: str) -> int | None:
-        digits = "".join(ch for ch in raw if ch.isdigit())
-        if not digits:
-            return None
-        return max(0, min(100, int(digits)))
-
     def _step_volume(self, delta: int) -> None:
+        if self._power_busy:
+            return
         cur_level = round(float(self.vol_slider.get()))
         new_level = max(0, min(VOLUME_MAX, cur_level + delta))
         self._updating_slider = True
         self.vol_slider.set(new_level)
         self._updating_slider = False
-        self._set_entry_text(self.vol_entry, f"{round((new_level / VOLUME_MAX) * 100)}%")
+        self.vol_lbl.configure(text=f"{round((new_level / VOLUME_MAX) * 100)}%")
         self._run_action(self.runner.client.set_volume(level=new_level))
-
-    def _commit_vol_entry(self, from_blur: bool = False) -> None:
-        pct = self._parse_pct(self.vol_entry.get())
-        if pct is None:
-            if self.runner.client.is_connected and self.runner.client.state.volume is not None:
-                cur_pct = round((self.runner.client.state.volume / VOLUME_MAX) * 100)
-                self._set_entry_text(self.vol_entry, f"{cur_pct}%")
-            else:
-                self._set_entry_text(self.vol_entry, "--%")
-            return
-        level = round((pct / 100.0) * VOLUME_MAX)
-        snapped_pct = round((level / VOLUME_MAX) * 100)
-        self._updating_slider = True
-        self.vol_slider.set(level)
-        self._updating_slider = False
-        self._set_entry_text(self.vol_entry, f"{snapped_pct}%")
-        if not from_blur:
-            self.root.focus_set()
-        self._run_action(self.runner.client.set_volume(level=level))
 
     def _apply_startup_level(self, level: int) -> None:
         clamped = max(0, min(VOLUME_MAX, int(level)))
         pct = round((clamped / VOLUME_MAX) * 100)
         self.sv_slider.set(clamped)
-        self._set_entry_text(self.sv_entry, f"{pct}%")
+        self.sv_lbl.configure(text=f"{pct}%")
         self.runner.client.update_settings(
             startup_volume_enabled=bool(self.sv_enabled_var.get()),
             startup_volume_percent=pct,
         )
 
     def _step_startup_volume(self, delta: int) -> None:
+        if self._power_busy:
+            return
         cur_level = round(float(self.sv_slider.get()))
         self._apply_startup_level(cur_level + delta)
 
-    def _commit_sv_entry(self, from_blur: bool = False) -> None:
-        pct = self._parse_pct(self.sv_entry.get())
-        if pct is None:
-            self._set_entry_text(self.sv_entry, f"{self.runner.client.startup_volume_percent}%")
-            return
-        level = round((pct / 100.0) * VOLUME_MAX)
-        self._apply_startup_level(level)
-        if not from_blur:
-            self.root.focus_set()
-
     def _on_startup_vol_slider(self, value: float) -> None:
+        if self._power_busy:
+            return
         level = round(float(value))
         pct = round((level / VOLUME_MAX) * 100)
-        if not self._entry_is_focused(self.sv_entry):
-            self._set_entry_text(self.sv_entry, f"{pct}%")
+        self.sv_lbl.configure(text=f"{pct}%")
         self.runner.client.update_settings(
             startup_volume_enabled=bool(self.sv_enabled_var.get()),
             startup_volume_percent=pct,
         )
 
     def _on_startup_vol_change(self) -> None:
+        if self._power_busy:
+            return
         level = round(float(self.sv_slider.get()))
         pct = round((level / VOLUME_MAX) * 100)
-        if not self._entry_is_focused(self.sv_entry):
-            self._set_entry_text(self.sv_entry, f"{pct}%")
+        self.sv_lbl.configure(text=f"{pct}%")
         self.runner.client.update_settings(
             startup_volume_enabled=bool(self.sv_enabled_var.get()),
             startup_volume_percent=pct,
         )
 
     def _on_slider_move(self, value: float) -> None:
-        if self._updating_slider:
+        if self._updating_slider or self._power_busy:
             return
         level = round(float(value))
-        if not self._entry_is_focused(self.vol_entry):
-            self._set_entry_text(self.vol_entry, f"{round((level / VOLUME_MAX) * 100)}%")
+        self.vol_lbl.configure(text=f"{round((level / VOLUME_MAX) * 100)}%")
         if self._vol_after_id:
             self.root.after_cancel(self._vol_after_id)
         self._vol_after_id = self.root.after(
@@ -973,18 +949,15 @@ class PartyBoxFlyout:
                 self.vol_slider.set(vol)
                 self._updating_slider = False
                 pct = state.get("volume_percent")
-                if not self._entry_is_focused(self.vol_entry):
-                    self._set_entry_text(
-                        self.vol_entry,
-                        f"{pct if pct is not None else round((vol / VOLUME_MAX) * 100)}%",
-                    )
+                self.vol_lbl.configure(
+                    text=f"{pct if pct is not None else round((vol / VOLUME_MAX) * 100)}%"
+                )
 
             playing = state.get("playback_status") == "playing"
             self.play_btn.configure(image=self._icon_pause if playing else self._icon_play)
         else:
             self.status_lbl.configure(text="● Standby / Desconectada", text_color=TEXT_SECONDARY)
-            if not self._entry_is_focused(self.vol_entry):
-                self._set_entry_text(self.vol_entry, "--%")
+            self.vol_lbl.configure(text="--%")
             self.play_btn.configure(image=self._icon_play)
 
         msg = str(err) if err else (state.get("last_error") if not state.get("connected") else "")

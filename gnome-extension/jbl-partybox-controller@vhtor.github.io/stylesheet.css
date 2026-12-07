@@ -58,7 +58,22 @@
 }
 
 .partybox-busy {
-    opacity: 0.65;
+    opacity: 0.85;
+}
+
+.partybox-control-disabled {
+    opacity: 0.42;
+}
+
+.partybox-btn.partybox-control-disabled {
+    background-color: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.1);
+    color: #9ca3af;
+}
+
+.partybox-slider.partybox-control-disabled {
+    -barlevel-active-background-color: #6b7280;
+    -barlevel-active-border-color: #6b7280;
 }
 
 .partybox-refresh-btn {
@@ -148,23 +163,19 @@
     background-color: rgba(255, 255, 255, 0.18);
 }
 
-.partybox-pct-entry {
-    width: 44px;
-    border-radius: 6px;
-    padding: 3px 4px;
-    font-size: 0.86em;
+.partybox-vol-label {
+    min-width: 34px;
+    text-align: right;
+    font-size: 0.9em;
     font-weight: 700;
-    text-align: center;
-    background-color: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.12);
     color: #f4f4f6;
 }
 
-.partybox-pct-entry:focus {
-    border-color: #ff5500;
-}
-
-.partybox-pct-entry-muted {
+.partybox-startup-vol-label {
+    min-width: 34px;
+    text-align: right;
+    font-size: 0.86em;
+    font-weight: 700;
     color: #9ca3af;
 }
 
