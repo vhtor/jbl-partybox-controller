@@ -17,11 +17,63 @@ import * as Slider from 'resource:///org/gnome/shell/ui/slider.js';
 const DAEMON_URL = 'http://127.0.0.1:47320';
 const VOLUME_MAX = 32;
 
+const TRANSLATIONS = {
+    en: {
+        checkingDaemon: 'Checking daemon...',
+        powerOn: 'Power On',
+        powerOff: 'Power Off',
+        keepAwake: 'Keep awake',
+        startupVolumeOff: 'Startup volume · Off',
+        startupVolumePct: pct => `Startup volume · ${pct}%`,
+        applyOnConnect: 'Apply on connect',
+        refreshReconnect: 'Refresh / Reconnect',
+        sendingCommand: 'Sending command...',
+        daemonOffline: 'Local service offline',
+        daemonOfflineHint: 'Start partybox-daemon (systemctl --user start partybox-daemon).',
+        batteryPct: (pct, charging) => `Battery ${pct}%${charging ? ' ⚡' : ''}`,
+        onAcPower: 'On AC power ⚡',
+        connected: 'Connected',
+        connectedWith: detail => `Connected · ${detail}`,
+        muted: 'Muted',
+        standbyDisconnected: 'Standby / Disconnected',
+    },
+    pt_BR: {
+        checkingDaemon: 'Verificando daemon...',
+        powerOn: 'Ligar',
+        powerOff: 'Desligar',
+        keepAwake: 'Manter ligada',
+        startupVolumeOff: 'Volume inicial · Desativado',
+        startupVolumePct: pct => `Volume inicial · ${pct}%`,
+        applyOnConnect: 'Aplicar ao conectar',
+        refreshReconnect: 'Atualizar / Reconectar',
+        sendingCommand: 'Enviando comando...',
+        daemonOffline: 'Serviço local desligado',
+        daemonOfflineHint: 'Inicie o partybox-daemon (systemctl --user start partybox-daemon).',
+        batteryPct: (pct, charging) => `Bateria ${pct}%${charging ? ' ⚡' : ''}`,
+        onAcPower: 'Na tomada ⚡',
+        connected: 'Conectada',
+        connectedWith: detail => `Conectada · ${detail}`,
+        muted: 'Mudo',
+        standbyDisconnected: 'Standby / Desconectada',
+    },
+};
+
+function getLocaleStrings() {
+    const langs = GLib.get_language_names();
+    if (langs && langs.length > 0) {
+        const primary = langs[0].toLowerCase().replace('-', '_');
+        if (primary === 'pt_br' || primary.startsWith('pt_br.'))
+            return TRANSLATIONS.pt_BR;
+    }
+    return TRANSLATIONS.en;
+}
+
 const PartyBoxIndicator = GObject.registerClass(
 class PartyBoxIndicator extends PanelMenu.Button {
     _init(extension) {
         super._init(0.0, extension.metadata.name, false);
 
+        this._str = getLocaleStrings();
         this._session = new Soup.Session({timeout: 15});
         this._state = null;
         this._updatingSlider = false;
@@ -75,25 +127,25 @@ class PartyBoxIndicator extends PanelMenu.Button {
             style_class: 'partybox-header-box',
         });
         this._titleLabel = new St.Label({text: 'JBL PartyBox Stage 320', style_class: 'partybox-title'});
-        this._subtitleLabel = new St.Label({text: 'Verificando daemon...', style_class: 'partybox-subtitle'});
+        this._subtitleLabel = new St.Label({text: this._str.checkingDaemon, style_class: 'partybox-subtitle'});
         headerBox.add_child(this._titleLabel);
         headerBox.add_child(this._subtitleLabel);
         headerItem.add_child(headerBox);
         menu.addMenuItem(headerItem);
 
-        // Power row: Ligar / Desligar
+        // Power row: Power On / Power Off
         const powerItem = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
         const powerRow = new St.BoxLayout({style_class: 'partybox-button-row', x_expand: true});
 
         const powerOnBtn = new St.Button({
-            label: 'Ligar',
+            label: this._str.powerOn,
             style_class: 'partybox-btn partybox-btn-on',
             x_expand: true,
         });
         powerOnBtn.connect('clicked', () => this._sendCommand('POST', '/power/on'));
 
         const powerOffBtn = new St.Button({
-            label: 'Desligar',
+            label: this._str.powerOff,
             style_class: 'partybox-btn partybox-btn-off',
             x_expand: true,
         });
@@ -196,7 +248,7 @@ class PartyBoxIndicator extends PanelMenu.Button {
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
         // Keep-awake toggle (audio pulse every 15m + BLE auto-wake)
-        this._keepAwakeSwitch = new PopupMenu.PopupSwitchMenuItem('Manter ligada', false);
+        this._keepAwakeSwitch = new PopupMenu.PopupSwitchMenuItem(this._str.keepAwake, false);
         this._keepAwakeSwitch.connect('toggled', (_item, state) => {
             if (this._updatingStartupControls)
                 return;
@@ -205,9 +257,9 @@ class PartyBoxIndicator extends PanelMenu.Button {
         menu.addMenuItem(this._keepAwakeSwitch);
 
         // Startup volume submenu (applied whenever the speaker connects)
-        this._startupSubMenu = new PopupMenu.PopupSubMenuMenuItem('Volume inicial · Desativado');
+        this._startupSubMenu = new PopupMenu.PopupSubMenuMenuItem(this._str.startupVolumeOff);
 
-        this._startupSwitch = new PopupMenu.PopupSwitchMenuItem('Aplicar ao conectar', false);
+        this._startupSwitch = new PopupMenu.PopupSwitchMenuItem(this._str.applyOnConnect, false);
         this._startupSwitch.connect('toggled', (_item, state) => {
             if (this._updatingStartupControls)
                 return;
@@ -242,7 +294,7 @@ class PartyBoxIndicator extends PanelMenu.Button {
         menu.addMenuItem(this._startupSubMenu);
 
         // Refresh / Reconnect action
-        const refreshItem = new PopupMenu.PopupMenuItem('Atualizar / Reconectar');
+        const refreshItem = new PopupMenu.PopupMenuItem(this._str.refreshReconnect);
         refreshItem.connect('activate', () => {
             if (this._state && this._state.connected)
                 this._sendCommand('POST', '/refresh');
@@ -323,7 +375,7 @@ class PartyBoxIndicator extends PanelMenu.Button {
 
     _sendCommand(method, path, payload = null) {
         this._busy = true;
-        this._subtitleLabel.text = 'Enviando comando...';
+        this._subtitleLabel.text = this._str.sendingCommand;
         this._request(method, path, payload, (err, data) => {
             this._busy = false;
             if (err || !data) {
@@ -338,8 +390,8 @@ class PartyBoxIndicator extends PanelMenu.Button {
         this._state = null;
         this._panelIcon.add_style_class_name('partybox-panel-disconnected');
         this._panelLabel.text = '';
-        this._subtitleLabel.text = 'Serviço local desligado';
-        this._errorLabel.text = 'Inicie o partybox-daemon (systemctl --user start partybox-daemon).';
+        this._subtitleLabel.text = this._str.daemonOffline;
+        this._errorLabel.text = this._str.daemonOfflineHint;
         this._errorItem.visible = true;
     }
 
@@ -352,14 +404,14 @@ class PartyBoxIndicator extends PanelMenu.Button {
         if (state.connected) {
             this._panelIcon.remove_style_class_name('partybox-panel-disconnected');
             const batStr = state.battery !== null && state.battery !== undefined
-                ? `Bateria ${state.battery}%${state.charging ? ' ⚡' : ''}`
-                : (state.charging ? 'Na tomada ⚡' : 'Conectada');
-            this._subtitleLabel.text = `Conectada · ${batStr}`;
+                ? this._str.batteryPct(state.battery, state.charging)
+                : (state.charging ? this._str.onAcPower : this._str.connected);
+            this._subtitleLabel.text = this._str.connectedWith(batStr);
 
             if (state.mute) {
                 this._panelIcon.gicon = this._jblMutedIcon;
                 this._muteIcon.icon_name = 'audio-volume-muted-symbolic';
-                this._panelLabel.text = 'Mudo';
+                this._panelLabel.text = this._str.muted;
             } else {
                 this._panelIcon.gicon = this._jblIcon;
                 this._muteIcon.icon_name = 'audio-volume-high-symbolic';
@@ -390,7 +442,7 @@ class PartyBoxIndicator extends PanelMenu.Button {
             this._panelIcon.gicon = this._jblIcon;
             this._panelIcon.add_style_class_name('partybox-panel-disconnected');
             this._panelLabel.text = '';
-            this._subtitleLabel.text = 'Standby / Desconectada';
+            this._subtitleLabel.text = this._str.standbyDisconnected;
             this._volLabel.text = '--%';
             this._trackLabel.visible = false;
         }
@@ -416,8 +468,8 @@ class PartyBoxIndicator extends PanelMenu.Button {
             this._startupSlider.value = pct / 100.0;
             this._startupVolLabel.text = `${pct}%`;
             this._startupSubMenu.label.text = enabled
-                ? `Volume inicial · ${pct}%`
-                : 'Volume inicial · Desativado';
+                ? this._str.startupVolumePct(pct)
+                : this._str.startupVolumeOff;
             this._updatingStartupControls = false;
         }
     }
@@ -446,6 +498,7 @@ class PartyBoxIndicator extends PanelMenu.Button {
         this._jblIcon = null;
         this._jblMutedIcon = null;
         this._state = null;
+        this._str = null;
         super.destroy();
     }
 });
