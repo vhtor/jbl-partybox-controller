@@ -77,6 +77,13 @@ def _default_config_path() -> Path:
     return base / "jbl-partybox-controller" / "config.json"
 
 
+def _snap_percent_to_hardware(pct: int) -> int:
+    """Snap a 0-100 percentage to the nearest achievable PartyBox hardware step (0-32)."""
+    clamped = max(0, min(100, int(pct)))
+    level = round((clamped / 100.0) * VOLUME_MAX)
+    return round((level / VOLUME_MAX) * 100)
+
+
 class PartyBoxClient:
     """Manages connection, heartbeat, state synchronization, and commands for a JBL PartyBox."""
 
@@ -99,7 +106,7 @@ class PartyBoxClient:
         if saved.get("ble_address"):
             self.state.ble_address = str(saved["ble_address"]).upper()
         self.startup_volume_enabled: bool = bool(saved.get("startup_volume_enabled", False))
-        self.startup_volume_percent: int = max(0, min(100, int(saved.get("startup_volume_percent", 70))))
+        self.startup_volume_percent: int = _snap_percent_to_hardware(int(saved.get("startup_volume_percent", 69)))
         self.keep_awake: bool = bool(saved.get("keep_awake", False))
         self.keep_awake_interval_sec: int = max(60, int(saved.get("keep_awake_interval_sec", 900)))
 
@@ -119,7 +126,7 @@ class PartyBoxClient:
         if startup_volume_enabled is not None:
             self.startup_volume_enabled = bool(startup_volume_enabled)
         if startup_volume_percent is not None:
-            self.startup_volume_percent = max(0, min(100, int(startup_volume_percent)))
+            self.startup_volume_percent = _snap_percent_to_hardware(int(startup_volume_percent))
         if keep_awake is not None:
             self.keep_awake = bool(keep_awake)
             if self.keep_awake:

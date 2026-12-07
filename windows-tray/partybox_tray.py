@@ -379,7 +379,7 @@ class PartyBoxFlyout:
         self.mute_btn = ctk.CTkButton(
             vol_inner,
             text="Som",
-            width=42,
+            width=38,
             height=24,
             corner_radius=6,
             fg_color=BG_BUTTON,
@@ -395,7 +395,7 @@ class PartyBoxFlyout:
             from_=0,
             to=VOLUME_MAX,
             number_of_steps=VOLUME_MAX,
-            width=145,
+            width=96,
             progress_color=ACCENT_JBL,
             button_color="#ffffff",
             button_hover_color="#e5e7eb",
@@ -404,17 +404,53 @@ class PartyBoxFlyout:
             command=self._on_slider_move,
         )
         self.vol_slider.set(0)
-        self.vol_slider.pack(side="left", fill="x", expand=True, padx=8)
+        self.vol_slider.pack(side="left", fill="x", expand=True, padx=(8, 6))
 
-        self.vol_lbl = ctk.CTkLabel(
+        self.vol_minus_btn = ctk.CTkButton(
             vol_inner,
-            text="--%",
-            width=32,
-            anchor="e",
+            text="-",
+            width=22,
+            height=22,
+            corner_radius=6,
+            fg_color=BG_BUTTON,
+            hover_color=BG_BUTTON_HOVER,
             text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family=font_body, size=11, weight="bold"),
+            font=ctk.CTkFont(family=font_body, size=12, weight="bold"),
+            command=lambda: self._step_volume(-1),
         )
-        self.vol_lbl.pack(side="right")
+        self.vol_minus_btn.pack(side="left", padx=(0, 3))
+
+        self.vol_plus_btn = ctk.CTkButton(
+            vol_inner,
+            text="+",
+            width=22,
+            height=22,
+            corner_radius=6,
+            fg_color=BG_BUTTON,
+            hover_color=BG_BUTTON_HOVER,
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family=font_body, size=12, weight="bold"),
+            command=lambda: self._step_volume(1),
+        )
+        self.vol_plus_btn.pack(side="left", padx=(0, 5))
+
+        self.vol_entry = ctk.CTkEntry(
+            vol_inner,
+            width=42,
+            height=24,
+            corner_radius=6,
+            fg_color=BG_BUTTON,
+            border_color=BORDER_SUBTLE,
+            border_width=1,
+            text_color=TEXT_PRIMARY,
+            justify="center",
+            font=ctk.CTkFont(family=font_small, size=10, weight="bold"),
+        )
+        self.vol_entry.insert(0, "--%")
+        self.vol_entry.bind("<FocusIn>", lambda _e: self._on_pct_entry_focus_in(self.vol_entry))
+        self.vol_entry.bind("<Return>", lambda _e: self._commit_vol_entry())
+        self.vol_entry.bind("<FocusOut>", lambda _e: self._commit_vol_entry(from_blur=True))
+        self.vol_entry.pack(side="right")
 
         # Media row (crisp supersampled icons)
         self._icon_prev = _make_media_icon("prev", display_size=14)
@@ -520,12 +556,15 @@ class PartyBoxFlyout:
         sv_row = ctk.CTkFrame(settings_inner, fg_color="transparent")
         sv_row.pack(fill="x")
 
+        init_sv_level = round((self.runner.client.startup_volume_percent / 100.0) * VOLUME_MAX)
+        init_sv_pct = round((init_sv_level / VOLUME_MAX) * 100)
+
         self.sv_slider = ctk.CTkSlider(
             sv_row,
             from_=0,
-            to=100,
-            number_of_steps=100,
-            width=180,
+            to=VOLUME_MAX,
+            number_of_steps=VOLUME_MAX,
+            width=120,
             progress_color=ACCENT_JBL,
             button_color="#ffffff",
             button_hover_color="#e5e7eb",
@@ -533,18 +572,54 @@ class PartyBoxFlyout:
             height=14,
             command=self._on_startup_vol_slider,
         )
-        self.sv_slider.set(self.runner.client.startup_volume_percent)
+        self.sv_slider.set(init_sv_level)
         self.sv_slider.pack(side="left", fill="x", expand=True, padx=(0, 6))
 
-        self.sv_lbl = ctk.CTkLabel(
+        self.sv_minus_btn = ctk.CTkButton(
             sv_row,
-            text=f"{self.runner.client.startup_volume_percent}%",
-            width=32,
-            anchor="e",
+            text="-",
+            width=20,
+            height=20,
+            corner_radius=5,
+            fg_color=BG_BUTTON,
+            hover_color=BG_BUTTON_HOVER,
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family=font_body, size=11, weight="bold"),
+            command=lambda: self._step_startup_volume(-1),
+        )
+        self.sv_minus_btn.pack(side="left", padx=(0, 3))
+
+        self.sv_plus_btn = ctk.CTkButton(
+            sv_row,
+            text="+",
+            width=20,
+            height=20,
+            corner_radius=5,
+            fg_color=BG_BUTTON,
+            hover_color=BG_BUTTON_HOVER,
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family=font_body, size=11, weight="bold"),
+            command=lambda: self._step_startup_volume(1),
+        )
+        self.sv_plus_btn.pack(side="left", padx=(0, 5))
+
+        self.sv_entry = ctk.CTkEntry(
+            sv_row,
+            width=42,
+            height=22,
+            corner_radius=6,
+            fg_color=BG_BUTTON,
+            border_color=BORDER_SUBTLE,
+            border_width=1,
             text_color=TEXT_SECONDARY,
+            justify="center",
             font=ctk.CTkFont(family=font_small, size=10, weight="bold"),
         )
-        self.sv_lbl.pack(side="right")
+        self.sv_entry.insert(0, f"{init_sv_pct}%")
+        self.sv_entry.bind("<FocusIn>", lambda _e: self._on_pct_entry_focus_in(self.sv_entry))
+        self.sv_entry.bind("<Return>", lambda _e: self._commit_sv_entry())
+        self.sv_entry.bind("<FocusOut>", lambda _e: self._commit_sv_entry(from_blur=True))
+        self.sv_entry.pack(side="right")
 
         # Error line (collapsed when empty)
         self.error_lbl = ctk.CTkLabel(
@@ -670,17 +745,95 @@ class PartyBoxFlyout:
 
         self.runner.submit(_apply())
 
+    def _set_entry_text(self, entry: ctk.CTkEntry, text: str) -> None:
+        entry.delete(0, "end")
+        entry.insert(0, text)
+
+    def _entry_is_focused(self, entry: ctk.CTkEntry) -> bool:
+        try:
+            focused = self.root.focus_get()
+            return focused is not None and (focused == entry or getattr(entry, "_entry", None) == focused)
+        except Exception:
+            return False
+
+    def _on_pct_entry_focus_in(self, entry: ctk.CTkEntry) -> None:
+        raw = entry.get().replace("%", "").replace("-", "").strip()
+        self._set_entry_text(entry, raw)
+        entry.select_range(0, "end")
+
+    def _parse_pct(self, raw: str) -> int | None:
+        digits = "".join(ch for ch in raw if ch.isdigit())
+        if not digits:
+            return None
+        return max(0, min(100, int(digits)))
+
+    def _step_volume(self, delta: int) -> None:
+        cur_level = round(float(self.vol_slider.get()))
+        new_level = max(0, min(VOLUME_MAX, cur_level + delta))
+        self._updating_slider = True
+        self.vol_slider.set(new_level)
+        self._updating_slider = False
+        self._set_entry_text(self.vol_entry, f"{round((new_level / VOLUME_MAX) * 100)}%")
+        self._run_action(self.runner.client.set_volume(level=new_level))
+
+    def _commit_vol_entry(self, from_blur: bool = False) -> None:
+        pct = self._parse_pct(self.vol_entry.get())
+        if pct is None:
+            if self.runner.client.is_connected and self.runner.client.state.volume is not None:
+                cur_pct = round((self.runner.client.state.volume / VOLUME_MAX) * 100)
+                self._set_entry_text(self.vol_entry, f"{cur_pct}%")
+            else:
+                self._set_entry_text(self.vol_entry, "--%")
+            return
+        level = round((pct / 100.0) * VOLUME_MAX)
+        snapped_pct = round((level / VOLUME_MAX) * 100)
+        self._updating_slider = True
+        self.vol_slider.set(level)
+        self._updating_slider = False
+        self._set_entry_text(self.vol_entry, f"{snapped_pct}%")
+        if not from_blur:
+            self.root.focus_set()
+        self._run_action(self.runner.client.set_volume(level=level))
+
+    def _apply_startup_level(self, level: int) -> None:
+        clamped = max(0, min(VOLUME_MAX, int(level)))
+        pct = round((clamped / VOLUME_MAX) * 100)
+        self.sv_slider.set(clamped)
+        self._set_entry_text(self.sv_entry, f"{pct}%")
+        self.runner.client.update_settings(
+            startup_volume_enabled=bool(self.sv_enabled_var.get()),
+            startup_volume_percent=pct,
+        )
+
+    def _step_startup_volume(self, delta: int) -> None:
+        cur_level = round(float(self.sv_slider.get()))
+        self._apply_startup_level(cur_level + delta)
+
+    def _commit_sv_entry(self, from_blur: bool = False) -> None:
+        pct = self._parse_pct(self.sv_entry.get())
+        if pct is None:
+            self._set_entry_text(self.sv_entry, f"{self.runner.client.startup_volume_percent}%")
+            return
+        level = round((pct / 100.0) * VOLUME_MAX)
+        self._apply_startup_level(level)
+        if not from_blur:
+            self.root.focus_set()
+
     def _on_startup_vol_slider(self, value: float) -> None:
-        pct = round(float(value))
-        self.sv_lbl.configure(text=f"{pct}%")
+        level = round(float(value))
+        pct = round((level / VOLUME_MAX) * 100)
+        if not self._entry_is_focused(self.sv_entry):
+            self._set_entry_text(self.sv_entry, f"{pct}%")
         self.runner.client.update_settings(
             startup_volume_enabled=bool(self.sv_enabled_var.get()),
             startup_volume_percent=pct,
         )
 
     def _on_startup_vol_change(self) -> None:
-        pct = round(float(self.sv_slider.get()))
-        self.sv_lbl.configure(text=f"{pct}%")
+        level = round(float(self.sv_slider.get()))
+        pct = round((level / VOLUME_MAX) * 100)
+        if not self._entry_is_focused(self.sv_entry):
+            self._set_entry_text(self.sv_entry, f"{pct}%")
         self.runner.client.update_settings(
             startup_volume_enabled=bool(self.sv_enabled_var.get()),
             startup_volume_percent=pct,
@@ -690,7 +843,8 @@ class PartyBoxFlyout:
         if self._updating_slider:
             return
         level = round(float(value))
-        self.vol_lbl.configure(text=f"{round((level / VOLUME_MAX) * 100)}%")
+        if not self._entry_is_focused(self.vol_entry):
+            self._set_entry_text(self.vol_entry, f"{round((level / VOLUME_MAX) * 100)}%")
         if self._vol_after_id:
             self.root.after_cancel(self._vol_after_id)
         self._vol_after_id = self.root.after(
@@ -763,13 +917,18 @@ class PartyBoxFlyout:
                 self.vol_slider.set(vol)
                 self._updating_slider = False
                 pct = state.get("volume_percent")
-                self.vol_lbl.configure(text=f"{pct if pct is not None else round((vol / VOLUME_MAX) * 100)}%")
+                if not self._entry_is_focused(self.vol_entry):
+                    self._set_entry_text(
+                        self.vol_entry,
+                        f"{pct if pct is not None else round((vol / VOLUME_MAX) * 100)}%",
+                    )
 
             playing = state.get("playback_status") == "playing"
             self.play_btn.configure(image=self._icon_pause if playing else self._icon_play)
         else:
             self.status_lbl.configure(text="● Standby / Desconectada", text_color=TEXT_SECONDARY)
-            self.vol_lbl.configure(text="--%")
+            if not self._entry_is_focused(self.vol_entry):
+                self._set_entry_text(self.vol_entry, "--%")
             self.play_btn.configure(image=self._icon_play)
 
         msg = str(err) if err else (state.get("last_error") if not state.get("connected") else "")

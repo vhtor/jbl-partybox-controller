@@ -221,19 +221,43 @@ class PartyBoxIndicator extends PanelMenu.Button {
             if (this._updatingSlider)
                 return;
             const level = Math.round(this._slider.value * VOLUME_MAX);
-            this._volLabel.text = `${Math.round((level / VOLUME_MAX) * 100)}%`;
+            if (!this._volEntry.clutter_text.has_key_focus())
+                this._volEntry.text = `${Math.round((level / VOLUME_MAX) * 100)}%`;
             this._scheduleVolumeSend(level);
         });
 
-        this._volLabel = new St.Label({
-            text: '--%',
+        const volMinusBtn = new St.Button({
+            label: '-',
+            style_class: 'partybox-step-btn',
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'partybox-vol-label',
         });
+        volMinusBtn.connect('clicked', () => this._stepVolume(-1));
+
+        const volPlusBtn = new St.Button({
+            label: '+',
+            style_class: 'partybox-step-btn',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        volPlusBtn.connect('clicked', () => this._stepVolume(1));
+
+        this._volEntry = new St.Entry({
+            text: '--%',
+            can_focus: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'partybox-pct-entry',
+        });
+        this._volEntry.clutter_text.connect('key-focus-in', () => {
+            this._volEntry.text = this._volEntry.text.replace(/[^0-9]/g, '');
+            this._volEntry.clutter_text.set_selection(0, -1);
+        });
+        this._volEntry.clutter_text.connect('activate', () => this._commitVolEntry());
+        this._volEntry.clutter_text.connect('key-focus-out', () => this._commitVolEntry());
 
         volCard.add_child(this._muteBtn);
         volCard.add_child(this._slider);
-        volCard.add_child(this._volLabel);
+        volCard.add_child(volMinusBtn);
+        volCard.add_child(volPlusBtn);
+        volCard.add_child(this._volEntry);
         container.add_child(volCard);
 
         // Media controls row (3 equal-width buttons)
@@ -302,25 +326,50 @@ class PartyBoxIndicator extends PanelMenu.Button {
             x_expand: true,
         });
 
-        this._startupSlider = new Slider.Slider(0.7);
+        this._startupSlider = new Slider.Slider(22 / VOLUME_MAX);
         this._startupSlider.add_style_class_name('partybox-slider');
         this._startupSlider.x_expand = true;
         this._startupSlider.connect('notify::value', () => {
             if (this._updatingStartupControls)
                 return;
-            const pct = Math.round(this._startupSlider.value * 100);
-            this._startupVolLabel.text = `${pct}%`;
+            const level = Math.round(this._startupSlider.value * VOLUME_MAX);
+            const pct = Math.round((level / VOLUME_MAX) * 100);
+            if (!this._startupVolEntry.clutter_text.has_key_focus())
+                this._startupVolEntry.text = `${pct}%`;
             this._scheduleStartupVolumeSend(pct);
         });
 
-        this._startupVolLabel = new St.Label({
-            text: '70%',
+        const svMinusBtn = new St.Button({
+            label: '-',
+            style_class: 'partybox-step-btn',
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'partybox-startup-vol-label',
         });
+        svMinusBtn.connect('clicked', () => this._stepStartupVolume(-1));
+
+        const svPlusBtn = new St.Button({
+            label: '+',
+            style_class: 'partybox-step-btn',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        svPlusBtn.connect('clicked', () => this._stepStartupVolume(1));
+
+        this._startupVolEntry = new St.Entry({
+            text: '69%',
+            can_focus: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'partybox-pct-entry partybox-pct-entry-muted',
+        });
+        this._startupVolEntry.clutter_text.connect('key-focus-in', () => {
+            this._startupVolEntry.text = this._startupVolEntry.text.replace(/[^0-9]/g, '');
+            this._startupVolEntry.clutter_text.set_selection(0, -1);
+        });
+        this._startupVolEntry.clutter_text.connect('activate', () => this._commitStartupVolEntry());
+        this._startupVolEntry.clutter_text.connect('key-focus-out', () => this._commitStartupVolEntry());
 
         startupVolRow.add_child(this._startupSlider);
-        startupVolRow.add_child(this._startupVolLabel);
+        startupVolRow.add_child(svMinusBtn);
+        startupVolRow.add_child(svPlusBtn);
+        startupVolRow.add_child(this._startupVolEntry);
         settingsCard.add_child(startupVolRow);
 
         container.add_child(settingsCard);
@@ -368,6 +417,70 @@ class PartyBoxIndicator extends PanelMenu.Button {
             onToggle(nextState);
         });
         return btn;
+    }
+
+    _parsePercent(raw) {
+        const digits = (raw || '').replace(/[^0-9]/g, '');
+        if (!digits)
+            return null;
+        return Math.max(0, Math.min(100, parseInt(digits, 10)));
+    }
+
+    _stepVolume(delta) {
+        const curLevel = Math.round(this._slider.value * VOLUME_MAX);
+        const newLevel = Math.max(0, Math.min(VOLUME_MAX, curLevel + delta));
+        this._updatingSlider = true;
+        this._slider.value = newLevel / VOLUME_MAX;
+        this._updatingSlider = false;
+        this._volEntry.text = `${Math.round((newLevel / VOLUME_MAX) * 100)}%`;
+        this._sendCommand('POST', '/volume', {level: newLevel});
+    }
+
+    _commitVolEntry() {
+        const pct = this._parsePercent(this._volEntry.text);
+        if (pct === null) {
+            if (this._state && this._state.connected && this._state.volume !== null && this._state.volume !== undefined) {
+                const curPct = this._state.volume_percent ?? Math.round((this._state.volume / VOLUME_MAX) * 100);
+                this._volEntry.text = `${curPct}%`;
+            } else {
+                this._volEntry.text = '--%';
+            }
+            return;
+        }
+        const level = Math.round((pct / 100) * VOLUME_MAX);
+        const snappedPct = Math.round((level / VOLUME_MAX) * 100);
+        this._updatingSlider = true;
+        this._slider.value = level / VOLUME_MAX;
+        this._updatingSlider = false;
+        this._volEntry.text = `${snappedPct}%`;
+        this._sendCommand('POST', '/volume', {level});
+    }
+
+    _stepStartupVolume(delta) {
+        const curLevel = Math.round(this._startupSlider.value * VOLUME_MAX);
+        const newLevel = Math.max(0, Math.min(VOLUME_MAX, curLevel + delta));
+        const pct = Math.round((newLevel / VOLUME_MAX) * 100);
+        this._updatingStartupControls = true;
+        this._startupSlider.value = newLevel / VOLUME_MAX;
+        this._startupVolEntry.text = `${pct}%`;
+        this._updatingStartupControls = false;
+        this._sendCommand('POST', '/settings', {startup_volume_percent: pct});
+    }
+
+    _commitStartupVolEntry() {
+        const pct = this._parsePercent(this._startupVolEntry.text);
+        if (pct === null) {
+            const curPct = this._state?.startup_volume_percent ?? 69;
+            this._startupVolEntry.text = `${curPct}%`;
+            return;
+        }
+        const level = Math.round((pct / 100) * VOLUME_MAX);
+        const snappedPct = Math.round((level / VOLUME_MAX) * 100);
+        this._updatingStartupControls = true;
+        this._startupSlider.value = level / VOLUME_MAX;
+        this._startupVolEntry.text = `${snappedPct}%`;
+        this._updatingStartupControls = false;
+        this._sendCommand('POST', '/settings', {startup_volume_percent: snappedPct});
     }
 
     _restartPolling(intervalMs) {
@@ -500,7 +613,8 @@ class PartyBoxIndicator extends PanelMenu.Button {
                 this._updatingSlider = true;
                 this._slider.value = state.volume / (state.volume_max || VOLUME_MAX);
                 this._updatingSlider = false;
-                this._volLabel.text = `${state.volume_percent ?? Math.round((state.volume / VOLUME_MAX) * 100)}%`;
+                if (!this._volEntry.clutter_text.has_key_focus())
+                    this._volEntry.text = `${state.volume_percent ?? Math.round((state.volume / VOLUME_MAX) * 100)}%`;
             }
 
             this._playPauseIcon.icon_name = state.playback_status === 'playing'
@@ -523,7 +637,8 @@ class PartyBoxIndicator extends PanelMenu.Button {
             this._panelLabel.text = '';
             this._subtitleLabel.remove_style_class_name('partybox-subtitle-connected');
             this._subtitleLabel.text = this._str.standbyDisconnected;
-            this._volLabel.text = '--%';
+            if (!this._volEntry.clutter_text.has_key_focus())
+                this._volEntry.text = '--%';
             this._trackLabel.visible = false;
         }
 
@@ -546,12 +661,15 @@ class PartyBoxIndicator extends PanelMenu.Button {
             state.keep_awake !== undefined
         ) {
             const enabled = Boolean(state.startup_volume_enabled);
-            const pct = state.startup_volume_percent ?? 70;
+            const rawPct = state.startup_volume_percent ?? 69;
+            const svLevel = Math.round((rawPct / 100) * VOLUME_MAX);
+            const pct = Math.round((svLevel / VOLUME_MAX) * 100);
             this._updatingStartupControls = true;
             this._keepAwakeSwitch.state = Boolean(state.keep_awake);
             this._startupSwitch.state = enabled;
-            this._startupSlider.value = pct / 100.0;
-            this._startupVolLabel.text = `${pct}%`;
+            this._startupSlider.value = svLevel / VOLUME_MAX;
+            if (!this._startupVolEntry.clutter_text.has_key_focus())
+                this._startupVolEntry.text = `${pct}%`;
             this._updatingStartupControls = false;
         }
     }
