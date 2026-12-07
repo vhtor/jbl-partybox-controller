@@ -53,6 +53,14 @@
     color: #34d399;
 }
 
+.partybox-subtitle-busy {
+    color: #ff5500;
+}
+
+.partybox-busy {
+    opacity: 0.65;
+}
+
 .partybox-refresh-btn {
     border-radius: 7px;
     padding: 6px;

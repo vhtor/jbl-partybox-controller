@@ -245,6 +245,7 @@ class PartyBoxFlyout:
         self.root.attributes("-topmost", True)
 
         self._updating_slider = False
+        self._power_busy = False
         self._vol_after_id: str | None = None
         self._focus_check_id: str | None = None
         self._visible = False
@@ -349,7 +350,7 @@ class PartyBoxFlyout:
             hover_color=GREEN_HOVER,
             text_color="#ffffff",
             font=ctk.CTkFont(family=font_body, size=11, weight="bold"),
-            command=lambda: self._run_action(self.runner.client.power_on()),
+            command=lambda: self._run_power_action("on"),
         )
         self.on_btn.grid(row=0, column=0, sticky="ew", padx=(0, 5))
 
@@ -365,7 +366,7 @@ class PartyBoxFlyout:
             border_width=1,
             text_color=RED_TEXT,
             font=ctk.CTkFont(family=font_body, size=11, weight="bold"),
-            command=lambda: self._run_action(self.runner.client.power_off()),
+            command=lambda: self._run_power_action("off"),
         )
         self.off_btn.grid(row=0, column=1, sticky="ew", padx=(5, 0))
 
@@ -634,6 +635,57 @@ class PartyBoxFlyout:
         )
         self.error_lbl.pack(fill="x", pady=(4, 0))
 
+        self._lockable_widgets = [
+            self.refresh_btn,
+            self.on_btn,
+            self.off_btn,
+            self.mute_btn,
+            self.vol_slider,
+            self.vol_minus_btn,
+            self.vol_plus_btn,
+            self.vol_entry,
+            self.prev_btn,
+            self.play_btn,
+            self.next_btn,
+            self.sv_slider,
+            self.sv_minus_btn,
+            self.sv_plus_btn,
+            self.sv_entry,
+        ]
+
+    def _set_power_busy(self, busy: bool, mode: str | None = None) -> None:
+        self._power_busy = busy
+        state = "disabled" if busy else "normal"
+        for widget in self._lockable_widgets:
+            try:
+                widget.configure(state=state)
+            except Exception:
+                pass
+        if busy:
+            self.on_btn.configure(text="Ligando..." if mode == "on" else "Ligar")
+            self.off_btn.configure(text="Desligando..." if mode == "off" else "Desligar")
+            status_msg = "● Ligando caixa..." if mode == "on" else "● Desligando caixa..."
+            self.status_lbl.configure(text=status_msg, text_color=ACCENT_JBL)
+            self.error_lbl.configure(text="")
+        else:
+            self.on_btn.configure(text="Ligar")
+            self.off_btn.configure(text="Desligar")
+
+    def _run_power_action(self, mode: str) -> None:
+        if self._power_busy:
+            return
+        self._set_power_busy(True, mode)
+        coro = self.runner.client.power_on() if mode == "on" else self.runner.client.power_off()
+
+        def _done(state: dict[str, Any] | None, err: Exception | None) -> None:
+            def _finish() -> None:
+                self._set_power_busy(False)
+                self._apply_state(state or self.runner.client.snapshot(), err)
+
+            self.root.after(0, _finish)
+
+        self.runner.submit(coro, _done)
+
     def _on_focus_out(self, _event=None) -> None:
         if not self._visible or self._modal_open:
             return
@@ -880,6 +932,9 @@ class PartyBoxFlyout:
             self._run_action(self.runner.client.connect())
 
     def _run_action(self, coro) -> None:
+        if self._power_busy:
+            coro.close()
+            return
         self.status_lbl.configure(text="Enviando comando...", text_color=TEXT_SECONDARY)
 
         def _done(state: dict[str, Any] | None, err: Exception | None) -> None:
@@ -888,7 +943,8 @@ class PartyBoxFlyout:
         self.runner.submit(coro, _done)
 
     def _poll_state(self) -> None:
-        self._apply_state(self.runner.client.snapshot(), None)
+        if not self._power_busy:
+            self._apply_state(self.runner.client.snapshot(), None)
         self.root.after(2500 if self._visible else 6000, self._poll_state)
 
     def _apply_state(self, state: dict[str, Any], err: Exception | None) -> None:
@@ -1015,8 +1071,8 @@ def main() -> None:
         menu = pystray.Menu(
             pystray.MenuItem("Abrir Controle", lambda: flyout.root.after(0, flyout.toggle), default=True),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Ligar (Acordar)", lambda: flyout.root.after(0, lambda: flyout._run_action(runner.client.power_on()))),
-            pystray.MenuItem("Desligar", lambda: flyout.root.after(0, lambda: flyout._run_action(runner.client.power_off()))),
+            pystray.MenuItem("Ligar (Acordar)", lambda: flyout.root.after(0, lambda: flyout._run_power_action("on"))),
+            pystray.MenuItem("Desligar", lambda: flyout.root.after(0, lambda: flyout._run_power_action("off"))),
             pystray.MenuItem("Mudo", lambda: flyout.root.after(0, lambda: flyout._run_action(runner.client.set_mute(None)))),
             pystray.MenuItem("Play / Pause", lambda: flyout.root.after(0, lambda: flyout._run_action(runner.client.media("toggle")))),
             pystray.Menu.SEPARATOR,

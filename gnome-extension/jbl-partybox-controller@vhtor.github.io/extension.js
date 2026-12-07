@@ -22,6 +22,10 @@ const TRANSLATIONS = {
         checkingDaemon: 'Checking service...',
         powerOn: 'Power On',
         powerOff: 'Power Off',
+        poweringOn: 'Powering on...',
+        poweringOff: 'Powering off...',
+        poweringOnStatus: '● Powering on speaker...',
+        poweringOffStatus: '● Powering off speaker...',
         keepAwake: 'Keep awake',
         startupVolumeOnConnect: 'Startup volume on connect',
         sendingCommand: 'Sending command...',
@@ -41,6 +45,10 @@ const TRANSLATIONS = {
         checkingDaemon: 'Procurando caixa...',
         powerOn: 'Ligar',
         powerOff: 'Desligar',
+        poweringOn: 'Ligando...',
+        poweringOff: 'Desligando...',
+        poweringOnStatus: '● Ligando caixa...',
+        poweringOffStatus: '● Desligando caixa...',
         keepAwake: 'Manter ligada',
         startupVolumeOnConnect: 'Volume inicial ao conectar',
         sendingCommand: 'Enviando comando...',
@@ -82,6 +90,7 @@ class PartyBoxIndicator extends PanelMenu.Button {
         this._startupVolDebounceId = null;
         this._pollId = null;
         this._busy = false;
+        this._powerBusy = false;
 
         this._jblIcon = Gio.icon_new_for_string(`${extension.path}/icons/jbl-partybox.svg`);
         this._jblMutedIcon = Gio.icon_new_for_string(`${extension.path}/icons/jbl-partybox-muted.svg`);
@@ -117,6 +126,48 @@ class PartyBoxIndicator extends PanelMenu.Button {
         this._restartPolling(6000);
     }
 
+    _setPowerBusy(busy, mode = null) {
+        this._powerBusy = busy;
+        if (this._container) {
+            this._container.reactive = !busy;
+            if (busy)
+                this._container.add_style_class_name('partybox-busy');
+            else
+                this._container.remove_style_class_name('partybox-busy');
+        }
+        if (busy) {
+            this._powerOnBtn.label = mode === 'on' ? this._str.poweringOn : this._str.powerOn;
+            this._powerOffBtn.label = mode === 'off' ? this._str.poweringOff : this._str.powerOff;
+            this._subtitleLabel.remove_style_class_name('partybox-subtitle-connected');
+            this._subtitleLabel.add_style_class_name('partybox-subtitle-busy');
+            this._subtitleLabel.text = mode === 'on'
+                ? this._str.poweringOnStatus
+                : this._str.poweringOffStatus;
+            this._errorLabel.visible = false;
+        } else {
+            this._powerOnBtn.label = this._str.powerOn;
+            this._powerOffBtn.label = this._str.powerOff;
+            this._subtitleLabel.remove_style_class_name('partybox-subtitle-busy');
+        }
+    }
+
+    _sendPowerCommand(mode) {
+        if (this._powerBusy)
+            return;
+        this._busy = true;
+        this._setPowerBusy(true, mode);
+        const path = mode === 'on' ? '/power/on' : '/power/off';
+        this._request('POST', path, null, (err, data) => {
+            this._busy = false;
+            this._setPowerBusy(false);
+            if (err || !data) {
+                this._showDaemonOffline();
+                return;
+            }
+            this._applyState(data.state, data.ok ? null : data.error);
+        });
+    }
+
     _buildMenu() {
         const rootItem = new PopupMenu.PopupBaseMenuItem({
             reactive: false,
@@ -129,6 +180,7 @@ class PartyBoxIndicator extends PanelMenu.Button {
             style_class: 'partybox-container',
             x_expand: true,
         });
+        this._container = container;
 
         // Header: JBL badge + title/status (tight spacing) + compact refresh button
         const headerRow = new St.BoxLayout({
@@ -187,14 +239,16 @@ class PartyBoxIndicator extends PanelMenu.Button {
             style_class: 'partybox-btn partybox-btn-on',
             x_expand: true,
         });
-        powerOnBtn.connect('clicked', () => this._sendCommand('POST', '/power/on'));
+        powerOnBtn.connect('clicked', () => this._sendPowerCommand('on'));
+        this._powerOnBtn = powerOnBtn;
 
         const powerOffBtn = new St.Button({
             label: this._str.powerOff,
             style_class: 'partybox-btn partybox-btn-off',
             x_expand: true,
         });
-        powerOffBtn.connect('clicked', () => this._sendCommand('POST', '/power/off'));
+        powerOffBtn.connect('clicked', () => this._sendPowerCommand('off'));
+        this._powerOffBtn = powerOffBtn;
 
         powerRow.add_child(powerOnBtn);
         powerRow.add_child(powerOffBtn);
@@ -410,7 +464,7 @@ class PartyBoxIndicator extends PanelMenu.Button {
             x_expand: true,
         });
         btn.connect('clicked', () => {
-            if (this._updatingStartupControls)
+            if (this._updatingStartupControls || this._powerBusy)
                 return;
             const nextState = !switchWidget.state;
             switchWidget.state = nextState;
@@ -427,6 +481,8 @@ class PartyBoxIndicator extends PanelMenu.Button {
     }
 
     _stepVolume(delta) {
+        if (this._powerBusy)
+            return;
         const curLevel = Math.round(this._slider.value * VOLUME_MAX);
         const newLevel = Math.max(0, Math.min(VOLUME_MAX, curLevel + delta));
         this._updatingSlider = true;
@@ -437,6 +493,8 @@ class PartyBoxIndicator extends PanelMenu.Button {
     }
 
     _commitVolEntry() {
+        if (this._powerBusy)
+            return;
         const pct = this._parsePercent(this._volEntry.text);
         if (pct === null) {
             if (this._state && this._state.connected && this._state.volume !== null && this._state.volume !== undefined) {
@@ -457,6 +515,8 @@ class PartyBoxIndicator extends PanelMenu.Button {
     }
 
     _stepStartupVolume(delta) {
+        if (this._powerBusy)
+            return;
         const curLevel = Math.round(this._startupSlider.value * VOLUME_MAX);
         const newLevel = Math.max(0, Math.min(VOLUME_MAX, curLevel + delta));
         const pct = Math.round((newLevel / VOLUME_MAX) * 100);
@@ -468,6 +528,8 @@ class PartyBoxIndicator extends PanelMenu.Button {
     }
 
     _commitStartupVolEntry() {
+        if (this._powerBusy)
+            return;
         const pct = this._parsePercent(this._startupVolEntry.text);
         if (pct === null) {
             const curPct = this._state?.startup_volume_percent ?? 69;
@@ -543,7 +605,11 @@ class PartyBoxIndicator extends PanelMenu.Button {
     }
 
     _fetchStatus() {
+        if (this._powerBusy)
+            return;
         this._request('GET', '/status', null, (err, data) => {
+            if (this._powerBusy)
+                return;
             if (err || !data) {
                 this._showDaemonOffline();
                 return;
@@ -553,6 +619,8 @@ class PartyBoxIndicator extends PanelMenu.Button {
     }
 
     _sendCommand(method, path, payload = null) {
+        if (this._powerBusy)
+            return;
         this._busy = true;
         this._subtitleLabel.remove_style_class_name('partybox-subtitle-connected');
         this._subtitleLabel.text = this._str.sendingCommand;
