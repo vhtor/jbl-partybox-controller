@@ -67,13 +67,13 @@ async def discover_partybox_ble_candidates(
     name_filter: str = "partybox",
     timeout: float = 6.0,
 ) -> list[BLEDevice]:
-    """Scan BLE and return ranked PartyBox GATT candidates (preferring fddf service data)."""
-    found = await BleakScanner.discover(timeout=timeout, return_adv=True)
-    candidates: list[tuple[int, int, BLEDevice]] = []
+    """Scan BLE and stop immediately once the primary PartyBox (fddf) advertisement is seen."""
     target_upper = target_address.upper() if target_address else None
     name_lower = name_filter.lower()
+    seen: dict[str, tuple[int, int, BLEDevice]] = {}
+    found_primary = asyncio.Event()
 
-    for dev, adv in found.values():
+    def _on_detect(dev: BLEDevice, adv) -> None:
         adv_uuids = {u.lower() for u in (adv.service_uuids or [])} | {
             u.lower() for u in (adv.service_data or {}).keys()
         }
@@ -83,7 +83,7 @@ async def discover_partybox_ble_candidates(
         exact_addr = bool(target_upper and dev.address.upper() == target_upper)
 
         if not (has_pb_uuid or has_name or exact_addr):
-            continue
+            return
 
         score = 0
         if has_pb_uuid:
@@ -93,15 +93,27 @@ async def discover_partybox_ble_candidates(
         if exact_addr:
             score += 10
         rssi = adv.rssi if adv.rssi is not None else -127
-        candidates.append((score, rssi, dev))
+        key = dev.address.upper()
+        prev = seen.get(key)
+        if prev is None or (score, rssi) > (prev[0], prev[1]):
+            seen[key] = (score, rssi, dev)
+        if has_pb_uuid:
+            found_primary.set()
 
-    if not candidates:
+    async with BleakScanner(detection_callback=_on_detect):
+        try:
+            await asyncio.wait_for(found_primary.wait(), timeout=timeout)
+        except asyncio.TimeoutError:
+            pass
+
+    if not seen:
         return []
 
-    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    candidates = sorted(seen.values(), key=lambda item: (item[0], item[1]), reverse=True)
     log.info(
-        "Found %d BLE candidate(s); top=%s (%s) score=%d",
+        "Found %d BLE candidate(s) (early_hit=%s); top=%s (%s) score=%d",
         len(candidates),
+        found_primary.is_set(),
         candidates[0][2].address,
         candidates[0][2].name,
         candidates[0][0],
