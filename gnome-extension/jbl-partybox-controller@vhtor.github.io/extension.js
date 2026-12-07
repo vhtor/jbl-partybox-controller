@@ -3,6 +3,7 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
 import Soup from 'gi://Soup?version=3.0';
 import St from 'gi://St';
@@ -16,8 +17,11 @@ import * as Slider from 'resource:///org/gnome/shell/ui/slider.js';
 const DAEMON_URL = 'http://127.0.0.1:47320';
 const VOLUME_MAX = 32;
 
-export default class PartyBoxExtension extends Extension {
-    enable() {
+const PartyBoxIndicator = GObject.registerClass(
+class PartyBoxIndicator extends PanelMenu.Button {
+    _init(extension) {
+        super._init(0.0, extension.metadata.name, false);
+
         this._session = new Soup.Session({timeout: 15});
         this._state = null;
         this._updatingSlider = false;
@@ -27,13 +31,11 @@ export default class PartyBoxExtension extends Extension {
         this._pollId = null;
         this._busy = false;
 
-        this._indicator = new PanelMenu.Button(0.0, this.metadata.name, false);
-
-        this._jblIcon = Gio.icon_new_for_string(`${this.path}/icons/jbl-partybox.svg`);
-        this._jblMutedIcon = Gio.icon_new_for_string(`${this.path}/icons/jbl-partybox-muted.svg`);
+        this._jblIcon = Gio.icon_new_for_string(`${extension.path}/icons/jbl-partybox.svg`);
+        this._jblMutedIcon = Gio.icon_new_for_string(`${extension.path}/icons/jbl-partybox-muted.svg`);
 
         // Panel icon + compact label
-        this._panelBox = new St.BoxLayout({style_class: 'partybox-panel-box'});
+        const panelBox = new St.BoxLayout({style_class: 'partybox-panel-box'});
         this._panelIcon = new St.Icon({
             gicon: this._jblIcon,
             icon_size: 18,
@@ -44,13 +46,13 @@ export default class PartyBoxExtension extends Extension {
             y_align: Clutter.ActorAlign.CENTER,
             style_class: 'partybox-panel-label',
         });
-        this._panelBox.add_child(this._panelIcon);
-        this._panelBox.add_child(this._panelLabel);
-        this._indicator.add_child(this._panelBox);
+        panelBox.add_child(this._panelIcon);
+        panelBox.add_child(this._panelLabel);
+        this.add_child(panelBox);
 
         this._buildMenu();
 
-        this._menuOpenChangedId = this._indicator.menu.connect('open-state-changed', (_menu, isOpen) => {
+        this._menuOpenChangedId = this.menu.connect('open-state-changed', (_menu, isOpen) => {
             if (isOpen) {
                 this._fetchStatus();
                 this._restartPolling(2000);
@@ -59,65 +61,12 @@ export default class PartyBoxExtension extends Extension {
             }
         });
 
-        Main.panel.addToStatusArea(this.uuid, this._indicator);
-
         this._fetchStatus();
         this._restartPolling(6000);
     }
 
-    disable() {
-        if (this._pollId) {
-            GLib.source_remove(this._pollId);
-            this._pollId = null;
-        }
-        if (this._volumeDebounceId) {
-            GLib.source_remove(this._volumeDebounceId);
-            this._volumeDebounceId = null;
-        }
-        if (this._startupVolDebounceId) {
-            GLib.source_remove(this._startupVolDebounceId);
-            this._startupVolDebounceId = null;
-        }
-        if (this._session) {
-            this._session.abort();
-            this._session = null;
-        }
-        if (this._indicator) {
-            if (this._menuOpenChangedId) {
-                this._indicator.menu.disconnect(this._menuOpenChangedId);
-                this._menuOpenChangedId = null;
-            }
-            this._indicator.destroy();
-            this._indicator = null;
-        }
-        this._jblIcon = null;
-        this._jblMutedIcon = null;
-        this._state = null;
-        this._panelBox = null;
-        this._panelIcon = null;
-        this._panelLabel = null;
-        this._titleLabel = null;
-        this._subtitleLabel = null;
-        this._powerOnBtn = null;
-        this._powerOffBtn = null;
-        this._muteIcon = null;
-        this._muteBtn = null;
-        this._slider = null;
-        this._volLabel = null;
-        this._playPauseIcon = null;
-        this._playPauseBtn = null;
-        this._trackLabel = null;
-        this._errorItem = null;
-        this._errorLabel = null;
-        this._startupSubMenu = null;
-        this._startupSwitch = null;
-        this._startupSlider = null;
-        this._startupVolLabel = null;
-        this._keepAwakeSwitch = null;
-    }
-
     _buildMenu() {
-        const menu = this._indicator.menu;
+        const menu = this.menu;
 
         // Header: speaker name + status/battery
         const headerItem = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
@@ -136,22 +85,22 @@ export default class PartyBoxExtension extends Extension {
         const powerItem = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
         const powerRow = new St.BoxLayout({style_class: 'partybox-button-row', x_expand: true});
 
-        this._powerOnBtn = new St.Button({
+        const powerOnBtn = new St.Button({
             label: 'Ligar',
             style_class: 'partybox-btn partybox-btn-on',
             x_expand: true,
         });
-        this._powerOnBtn.connect('clicked', () => this._sendCommand('POST', '/power/on'));
+        powerOnBtn.connect('clicked', () => this._sendCommand('POST', '/power/on'));
 
-        this._powerOffBtn = new St.Button({
+        const powerOffBtn = new St.Button({
             label: 'Desligar',
             style_class: 'partybox-btn partybox-btn-off',
             x_expand: true,
         });
-        this._powerOffBtn.connect('clicked', () => this._sendCommand('POST', '/power/off'));
+        powerOffBtn.connect('clicked', () => this._sendCommand('POST', '/power/off'));
 
-        powerRow.add_child(this._powerOnBtn);
-        powerRow.add_child(this._powerOffBtn);
+        powerRow.add_child(powerOnBtn);
+        powerRow.add_child(powerOffBtn);
         powerItem.add_child(powerRow);
         menu.addMenuItem(powerItem);
 
@@ -162,12 +111,12 @@ export default class PartyBoxExtension extends Extension {
         const volRow = new St.BoxLayout({style_class: 'partybox-volume-row', x_expand: true});
 
         this._muteIcon = new St.Icon({icon_name: 'audio-volume-high-symbolic', icon_size: 16});
-        this._muteBtn = new St.Button({
+        const muteBtn = new St.Button({
             child: this._muteIcon,
             style_class: 'partybox-mute-btn',
             y_align: Clutter.ActorAlign.CENTER,
         });
-        this._muteBtn.connect('clicked', () => this._sendCommand('POST', '/mute', {}));
+        muteBtn.connect('clicked', () => this._sendCommand('POST', '/mute', {}));
 
         this._slider = new Slider.Slider(0);
         this._slider.x_expand = true;
@@ -185,7 +134,7 @@ export default class PartyBoxExtension extends Extension {
             style_class: 'partybox-vol-label',
         });
 
-        volRow.add_child(this._muteBtn);
+        volRow.add_child(muteBtn);
         volRow.add_child(this._slider);
         volRow.add_child(this._volLabel);
         volItem.add_child(volRow);
@@ -212,11 +161,11 @@ export default class PartyBoxExtension extends Extension {
         prevBtn.connect('clicked', () => this._sendCommand('POST', '/media', {action: 'prev'}));
 
         this._playPauseIcon = new St.Icon({icon_name: 'media-playback-start-symbolic', icon_size: 16});
-        this._playPauseBtn = new St.Button({
+        const playPauseBtn = new St.Button({
             child: this._playPauseIcon,
             style_class: 'partybox-media-btn',
         });
-        this._playPauseBtn.connect('clicked', () => this._sendCommand('POST', '/media', {action: 'toggle'}));
+        playPauseBtn.connect('clicked', () => this._sendCommand('POST', '/media', {action: 'toggle'}));
 
         const nextBtn = new St.Button({
             child: new St.Icon({icon_name: 'media-skip-forward-symbolic', icon_size: 16}),
@@ -225,7 +174,7 @@ export default class PartyBoxExtension extends Extension {
         nextBtn.connect('clicked', () => this._sendCommand('POST', '/media', {action: 'next'}));
 
         mediaRow.add_child(prevBtn);
-        mediaRow.add_child(this._playPauseBtn);
+        mediaRow.add_child(playPauseBtn);
         mediaRow.add_child(nextBtn);
         mediaBox.add_child(mediaRow);
 
@@ -349,6 +298,8 @@ export default class PartyBoxExtension extends Extension {
         }
 
         this._session.send_and_read_async(msg, GLib.PRIORITY_DEFAULT, null, (session, res) => {
+            if (!this._session)
+                return;
             try {
                 const bytes = session.send_and_read_finish(res);
                 const text = new TextDecoder().decode(bytes.get_data());
@@ -388,7 +339,7 @@ export default class PartyBoxExtension extends Extension {
         this._panelIcon.add_style_class_name('partybox-panel-disconnected');
         this._panelLabel.text = '';
         this._subtitleLabel.text = 'Serviço local desligado';
-        this._errorLabel.text = 'Inicie o partybox-daemon (systemd --user start partybox-daemon).';
+        this._errorLabel.text = 'Inicie o partybox-daemon (systemctl --user start partybox-daemon).';
         this._errorItem.visible = true;
     }
 
@@ -469,5 +420,44 @@ export default class PartyBoxExtension extends Extension {
                 : 'Volume inicial · Desativado';
             this._updatingStartupControls = false;
         }
+    }
+
+    destroy() {
+        if (this._pollId) {
+            GLib.source_remove(this._pollId);
+            this._pollId = null;
+        }
+        if (this._volumeDebounceId) {
+            GLib.source_remove(this._volumeDebounceId);
+            this._volumeDebounceId = null;
+        }
+        if (this._startupVolDebounceId) {
+            GLib.source_remove(this._startupVolDebounceId);
+            this._startupVolDebounceId = null;
+        }
+        if (this._menuOpenChangedId && this.menu) {
+            this.menu.disconnect(this._menuOpenChangedId);
+            this._menuOpenChangedId = null;
+        }
+        if (this._session) {
+            this._session.abort();
+            this._session = null;
+        }
+        this._jblIcon = null;
+        this._jblMutedIcon = null;
+        this._state = null;
+        super.destroy();
+    }
+});
+
+export default class PartyBoxExtension extends Extension {
+    enable() {
+        this._indicator = new PartyBoxIndicator(this);
+        Main.panel.addToStatusArea(this.uuid, this._indicator);
+    }
+
+    disable() {
+        this._indicator?.destroy();
+        this._indicator = null;
     }
 }
