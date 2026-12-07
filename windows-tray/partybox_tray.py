@@ -26,6 +26,49 @@ from PIL import Image, ImageDraw, ImageFont
 from partybox.client import PartyBoxClient
 from partybox.protocol import VOLUME_MAX
 
+AUTOSTART_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+AUTOSTART_VALUE_NAME = "JBLPartyBoxController"
+
+
+def _autostart_command() -> str:
+    py = Path(sys.executable)
+    pythonw = py.with_name("pythonw.exe")
+    exe = pythonw if pythonw.exists() else py
+    script = Path(__file__).resolve()
+    return f'"{exe}" "{script}"'
+
+
+def is_windows_autostart_enabled() -> bool:
+    if sys.platform != "win32":
+        return False
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_REG_PATH, 0, winreg.KEY_READ) as key:
+            val, _ = winreg.QueryValueEx(key, AUTOSTART_VALUE_NAME)
+            return bool(val)
+    except OSError:
+        return False
+
+
+def set_windows_autostart(enabled: bool) -> bool:
+    if sys.platform != "win32":
+        return False
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
+            if enabled:
+                winreg.SetValueEx(key, AUTOSTART_VALUE_NAME, 0, winreg.REG_SZ, _autostart_command())
+            else:
+                try:
+                    winreg.DeleteValue(key, AUTOSTART_VALUE_NAME)
+                except FileNotFoundError:
+                    pass
+        return True
+    except OSError:
+        return False
+
 
 def _make_tray_icon(connected: bool = False) -> Image.Image:
     size = 64
@@ -237,6 +280,20 @@ class PartyBoxFlyout:
             command=self._on_keep_awake_toggle,
         ).pack(anchor="w", pady=(0, 4))
 
+        self.autostart_var = tk.BooleanVar(value=is_windows_autostart_enabled())
+        tk.Checkbutton(
+            sv_card,
+            text="Iniciar com o Windows",
+            variable=self.autostart_var,
+            bg=self.CARD,
+            fg=self.FG,
+            selectcolor=self.BG,
+            activebackground=self.CARD,
+            activeforeground=self.FG,
+            font=("Segoe UI", 8, "bold"),
+            command=self._on_autostart_toggle,
+        ).pack(anchor="w", pady=(0, 4))
+
         self.sv_enabled_var = tk.BooleanVar(value=self.runner.client.startup_volume_enabled)
         tk.Checkbutton(
             sv_card,
@@ -293,6 +350,18 @@ class PartyBoxFlyout:
             cursor="hand2",
             command=self._refresh_or_connect,
         ).pack(side="left", fill="x", expand=True, ipady=3)
+
+    def _on_autostart_toggle(self) -> None:
+        target = bool(self.autostart_var.get())
+        if not set_windows_autostart(target) and sys.platform == "win32":
+            self.autostart_var.set(is_windows_autostart_enabled())
+            self.error_lbl.config(text="Não foi possível alterar a inicialização automática no Windows.")
+        else:
+            self.error_lbl.config(text="")
+
+    def toggle_autostart_from_tray(self) -> None:
+        self.autostart_var.set(not bool(self.autostart_var.get()))
+        self._on_autostart_toggle()
 
     def _on_keep_awake_toggle(self) -> None:
         enabled = bool(self.keep_awake_var.get())
@@ -425,6 +494,12 @@ def main() -> None:
             pystray.MenuItem("Desligar", lambda: flyout.root.after(0, lambda: flyout._run_action(runner.client.power_off()))),
             pystray.MenuItem("Mudo", lambda: flyout.root.after(0, lambda: flyout._run_action(runner.client.set_mute(None)))),
             pystray.MenuItem("Play / Pause", lambda: flyout.root.after(0, lambda: flyout._run_action(runner.client.media("toggle")))),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem(
+                "Iniciar com o Windows",
+                lambda: flyout.root.after(0, flyout.toggle_autostart_from_tray),
+                checked=lambda _item: bool(flyout.autostart_var.get()),
+            ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Sair", lambda: _exit_all()),
         )
