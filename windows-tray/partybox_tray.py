@@ -11,6 +11,7 @@ import ctypes
 import sys
 import threading
 import time
+import tkinter as tk
 from ctypes import wintypes
 from pathlib import Path
 from tkinter import messagebox
@@ -210,35 +211,35 @@ class PartyBoxFlyout:
         self.root.after(3000, lambda: self.check_updates_async(notify_up_to_date=False))
 
     def _build_ui(self) -> None:
-        # Outer frame with subtle 1px border for clean separation on dark wallpapers
+        # Outer frame with subtle 1px border (compact GNOME-like width)
         outer = ctk.CTkFrame(
             self.root,
             fg_color=BG_WINDOW,
             border_color=BORDER_SUBTLE,
             border_width=1,
-            corner_radius=14,
-            width=336,
+            corner_radius=12,
+            width=292,
         )
         outer.pack(fill="both", expand=True)
 
         pad = ctk.CTkFrame(outer, fg_color="transparent")
-        pad.pack(fill="both", expand=True, padx=16, pady=14)
+        pad.pack(fill="both", expand=True, padx=12, pady=10)
 
         # Header row: JBL badge + title/status + compact refresh icon button
         header = ctk.CTkFrame(pad, fg_color="transparent")
-        header.pack(fill="x", pady=(0, 12))
+        header.pack(fill="x", pady=(0, 8))
 
         badge = ctk.CTkLabel(
             header,
             text="JBL",
             fg_color=ACCENT_JBL,
             text_color="#ffffff",
-            corner_radius=8,
-            width=40,
-            height=28,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            corner_radius=6,
+            width=34,
+            height=24,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
         )
-        badge.pack(side="left", padx=(0, 10))
+        badge.pack(side="left", padx=(0, 8))
 
         title_col = ctk.CTkFrame(header, fg_color="transparent")
         title_col.pack(side="left", fill="x", expand=True)
@@ -248,7 +249,7 @@ class PartyBoxFlyout:
             text="JBL PartyBox Stage 320",
             text_color=TEXT_PRIMARY,
             anchor="w",
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
         )
         self.title_lbl.pack(fill="x")
 
@@ -257,74 +258,76 @@ class PartyBoxFlyout:
             text="Procurando caixa...",
             text_color=TEXT_SECONDARY,
             anchor="w",
-            font=ctk.CTkFont(family="Segoe UI", size=11),
+            font=ctk.CTkFont(family="Segoe UI", size=10),
         )
         self.status_lbl.pack(fill="x")
 
         self.refresh_btn = ctk.CTkButton(
             header,
             text="↻",
-            width=32,
-            height=32,
-            corner_radius=8,
+            width=28,
+            height=28,
+            corner_radius=7,
             fg_color=BG_CARD,
             hover_color=BG_BUTTON_HOVER,
             text_color=TEXT_SECONDARY,
-            font=ctk.CTkFont(family="Segoe UI", size=16),
+            font=ctk.CTkFont(family="Segoe UI", size=14),
             command=self._refresh_or_connect,
         )
         self.refresh_btn.pack(side="right")
 
         # Power row
         power_row = ctk.CTkFrame(pad, fg_color="transparent")
-        power_row.pack(fill="x", pady=(0, 10))
+        power_row.pack(fill="x", pady=(0, 8))
         power_row.grid_columnconfigure((0, 1), weight=1, uniform="power")
 
         self.on_btn = ctk.CTkButton(
             power_row,
             text="Ligar",
-            height=36,
-            corner_radius=10,
+            width=10,
+            height=30,
+            corner_radius=8,
             fg_color=GREEN_BTN,
             hover_color=GREEN_HOVER,
             text_color="#ffffff",
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=lambda: self._run_action(self.runner.client.power_on()),
         )
-        self.on_btn.grid(row=0, column=0, sticky="ew", padx=(0, 5))
+        self.on_btn.grid(row=0, column=0, sticky="ew", padx=(0, 4))
 
         self.off_btn = ctk.CTkButton(
             power_row,
             text="Desligar",
-            height=36,
-            corner_radius=10,
+            width=10,
+            height=30,
+            corner_radius=8,
             fg_color=RED_BG,
             hover_color=RED_HOVER,
             border_color=RED_BORDER,
             border_width=1,
             text_color=RED_TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=lambda: self._run_action(self.runner.client.power_off()),
         )
-        self.off_btn.grid(row=0, column=1, sticky="ew", padx=(5, 0))
+        self.off_btn.grid(row=0, column=1, sticky="ew", padx=(4, 0))
 
         # Volume card
-        vol_card = ctk.CTkFrame(pad, fg_color=BG_CARD, corner_radius=12)
-        vol_card.pack(fill="x", pady=(0, 10))
+        vol_card = ctk.CTkFrame(pad, fg_color=BG_CARD, corner_radius=10)
+        vol_card.pack(fill="x", pady=(0, 8))
 
         vol_inner = ctk.CTkFrame(vol_card, fg_color="transparent")
-        vol_inner.pack(fill="x", padx=10, pady=10)
+        vol_inner.pack(fill="x", padx=8, pady=7)
 
         self.mute_btn = ctk.CTkButton(
             vol_inner,
             text="Som",
-            width=48,
-            height=28,
-            corner_radius=8,
+            width=42,
+            height=24,
+            corner_radius=6,
             fg_color=BG_BUTTON,
             hover_color=BG_BUTTON_HOVER,
             text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
             command=lambda: self._run_action(self.runner.client.set_mute(None)),
         )
         self.mute_btn.pack(side="left")
@@ -334,115 +337,125 @@ class PartyBoxFlyout:
             from_=0,
             to=VOLUME_MAX,
             number_of_steps=VOLUME_MAX,
+            width=145,
             progress_color=ACCENT_JBL,
             button_color="#ffffff",
             button_hover_color="#e5e7eb",
             fg_color="#3a3a45",
-            height=18,
+            height=16,
             command=self._on_slider_move,
         )
         self.vol_slider.set(0)
-        self.vol_slider.pack(side="left", fill="x", expand=True, padx=10)
+        self.vol_slider.pack(side="left", fill="x", expand=True, padx=8)
 
         self.vol_lbl = ctk.CTkLabel(
             vol_inner,
             text="--%",
-            width=36,
+            width=32,
             anchor="e",
             text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
         )
         self.vol_lbl.pack(side="right")
 
-        # Media row (clean geometric symbols, never color emoji)
+        # Media row (compact buttons, clean geometric symbols)
         media_row = ctk.CTkFrame(pad, fg_color="transparent")
-        media_row.pack(fill="x", pady=(0, 10))
+        media_row.pack(fill="x", pady=(0, 8))
         media_row.grid_columnconfigure((0, 1, 2), weight=1, uniform="media")
 
         self.prev_btn = ctk.CTkButton(
             media_row,
             text="◄◄",
-            height=34,
-            corner_radius=10,
+            width=10,
+            height=28,
+            corner_radius=8,
             fg_color=BG_CARD,
             hover_color=BG_BUTTON_HOVER,
             text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=lambda: self._run_action(self.runner.client.media("prev")),
         )
-        self.prev_btn.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        self.prev_btn.grid(row=0, column=0, sticky="ew", padx=(0, 3))
 
         self.play_btn = ctk.CTkButton(
             media_row,
-            text="▶ / ❚❚",
-            height=34,
-            corner_radius=10,
+            text="▶",
+            width=10,
+            height=28,
+            corner_radius=8,
             fg_color=BG_BUTTON,
             hover_color=BG_BUTTON_HOVER,
             text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=lambda: self._run_action(self.runner.client.media("toggle")),
         )
-        self.play_btn.grid(row=0, column=1, sticky="ew", padx=4)
+        self.play_btn.grid(row=0, column=1, sticky="ew", padx=3)
 
         self.next_btn = ctk.CTkButton(
             media_row,
             text="►►",
-            height=34,
-            corner_radius=10,
+            width=10,
+            height=28,
+            corner_radius=8,
             fg_color=BG_CARD,
             hover_color=BG_BUTTON_HOVER,
             text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=lambda: self._run_action(self.runner.client.media("next")),
         )
-        self.next_btn.grid(row=0, column=2, sticky="ew", padx=(4, 0))
+        self.next_btn.grid(row=0, column=2, sticky="ew", padx=(3, 0))
 
-        # Settings card with modern pill switches
-        settings_card = ctk.CTkFrame(pad, fg_color=BG_CARD, corner_radius=12)
+        # Settings card with compact switches
+        settings_card = ctk.CTkFrame(pad, fg_color=BG_CARD, corner_radius=10)
         settings_card.pack(fill="x")
 
         settings_inner = ctk.CTkFrame(settings_card, fg_color="transparent")
-        settings_inner.pack(fill="x", padx=12, pady=10)
+        settings_inner.pack(fill="x", padx=10, pady=8)
 
         self.keep_awake_var = ctk.BooleanVar(value=self.runner.client.keep_awake)
         ctk.CTkSwitch(
             settings_inner,
-            text="Manter ligada (impedir standby)",
+            text="Manter ligada",
             variable=self.keep_awake_var,
+            switch_width=32,
+            switch_height=16,
             progress_color=ACCENT_JBL,
             button_color="#ffffff",
             fg_color="#3f3f4a",
             text_color=TEXT_PRIMARY,
             font=ctk.CTkFont(family="Segoe UI", size=11),
             command=self._on_keep_awake_toggle,
-        ).pack(fill="x", pady=(0, 8))
+        ).pack(fill="x", pady=(0, 5))
 
         self.autostart_var = ctk.BooleanVar(value=is_windows_autostart_enabled())
         ctk.CTkSwitch(
             settings_inner,
             text="Iniciar com o Windows",
             variable=self.autostart_var,
+            switch_width=32,
+            switch_height=16,
             progress_color=ACCENT_JBL,
             button_color="#ffffff",
             fg_color="#3f3f4a",
             text_color=TEXT_PRIMARY,
             font=ctk.CTkFont(family="Segoe UI", size=11),
             command=self._on_autostart_toggle,
-        ).pack(fill="x", pady=(0, 8))
+        ).pack(fill="x", pady=(0, 5))
 
         self.sv_enabled_var = ctk.BooleanVar(value=self.runner.client.startup_volume_enabled)
         ctk.CTkSwitch(
             settings_inner,
             text="Volume inicial ao conectar",
             variable=self.sv_enabled_var,
+            switch_width=32,
+            switch_height=16,
             progress_color=ACCENT_JBL,
             button_color="#ffffff",
             fg_color="#3f3f4a",
             text_color=TEXT_PRIMARY,
             font=ctk.CTkFont(family="Segoe UI", size=11),
             command=self._on_startup_vol_change,
-        ).pack(fill="x", pady=(0, 6))
+        ).pack(fill="x", pady=(0, 4))
 
         sv_row = ctk.CTkFrame(settings_inner, fg_color="transparent")
         sv_row.pack(fill="x")
@@ -452,37 +465,39 @@ class PartyBoxFlyout:
             from_=0,
             to=100,
             number_of_steps=100,
+            width=180,
             progress_color=ACCENT_JBL,
             button_color="#ffffff",
             button_hover_color="#e5e7eb",
             fg_color="#3a3a45",
-            height=16,
+            height=14,
             command=self._on_startup_vol_slider,
         )
         self.sv_slider.set(self.runner.client.startup_volume_percent)
-        self.sv_slider.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.sv_slider.pack(side="left", fill="x", expand=True, padx=(0, 6))
 
         self.sv_lbl = ctk.CTkLabel(
             sv_row,
             text=f"{self.runner.client.startup_volume_percent}%",
-            width=36,
+            width=32,
             anchor="e",
             text_color=TEXT_SECONDARY,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
         )
         self.sv_lbl.pack(side="right")
 
-        # Error line (only visible when an error exists)
+        # Error line (collapsed when empty)
         self.error_lbl = ctk.CTkLabel(
             pad,
             text="",
             text_color="#f87171",
             anchor="w",
             justify="left",
-            wraplength=296,
+            wraplength=260,
+            height=1,
             font=ctk.CTkFont(family="Segoe UI", size=10),
         )
-        self.error_lbl.pack(fill="x", pady=(6, 0))
+        self.error_lbl.pack(fill="x", pady=(4, 0))
 
     def _on_focus_out(self, _event=None) -> None:
         if not self._visible or self._modal_open:
@@ -646,10 +661,12 @@ class PartyBoxFlyout:
             bat = state.get("battery")
             charging = state.get("charging")
             if bat is not None:
-                bat_str = f"Bateria {bat}%{' ⚡' if charging else ''}"
+                status_text = f"● Conectada · Bateria {bat}%{' ⚡' if charging else ''}"
+            elif charging:
+                status_text = "● Conectada · Na tomada ⚡"
             else:
-                bat_str = "Na tomada ⚡" if charging else "Conectada"
-            self.status_lbl.configure(text=f"● Conectada · {bat_str}", text_color=GREEN_TEXT)
+                status_text = "● Conectada"
+            self.status_lbl.configure(text=status_text, text_color=GREEN_TEXT)
 
             muted = bool(state.get("mute"))
             self.mute_btn.configure(
@@ -678,8 +695,10 @@ class PartyBoxFlyout:
 
     def show_near_tray(self) -> None:
         self.root.update_idletasks()
-        w = max(336, self.root.winfo_reqwidth())
-        h = max(340, self.root.winfo_reqheight())
+        # winfo_reqwidth/height are already in physical pixels; use tk.Tk.geometry directly
+        # so CustomTkinter doesn't multiply them by the Windows DPI scale a second time.
+        w = self.root.winfo_reqwidth()
+        h = self.root.winfo_reqheight()
         work_area = _get_windows_work_area()
         if work_area:
             _left, _top, right, bottom = work_area
@@ -691,7 +710,7 @@ class PartyBoxFlyout:
             x = max(8, sw - w - 14)
             y = max(8, sh - h - 64)
 
-        self.root.geometry(f"{w}x{h}+{x}+{y}")
+        tk.Tk.geometry(self.root, f"{w}x{h}+{x}+{y}")
         self.root.deiconify()
         _apply_win11_rounded_corners(self.root)
         self.root.lift()
