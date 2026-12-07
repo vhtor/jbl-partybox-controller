@@ -27,7 +27,7 @@ from .protocol import (
 from .transport import (
     BleTransport,
     ClassicAttTransport,
-    discover_partybox_ble,
+    discover_partybox_ble_candidates,
     find_paired_partybox_mac_linux,
 )
 
@@ -96,6 +96,8 @@ class PartyBoxClient:
         )
         if saved.get("speaker_name"):
             self.state.speaker_name = saved["speaker_name"]
+        if saved.get("ble_address"):
+            self.state.ble_address = str(saved["ble_address"]).upper()
         self.startup_volume_enabled: bool = bool(saved.get("startup_volume_enabled", False))
         self.startup_volume_percent: int = max(0, min(100, int(saved.get("startup_volume_percent", 70))))
         self.keep_awake: bool = bool(saved.get("keep_awake", False))
@@ -190,6 +192,7 @@ class PartyBoxClient:
             self._config_path.parent.mkdir(parents=True, exist_ok=True)
             data = {
                 "mac": self.state.mac,
+                "ble_address": self.state.ble_address,
                 "speaker_name": self.state.speaker_name,
                 "startup_volume_enabled": self.startup_volume_enabled,
                 "startup_volume_percent": self.startup_volume_percent,
@@ -253,29 +256,67 @@ class PartyBoxClient:
             ble_code: str | None = None
             ble_error: str | None = None
 
-            # 1. Try BLE discovery + connection
+            # 1. Try BLE discovery + connection (testing all ranked candidates)
             try:
-                dev = await discover_partybox_ble(target_address=self.state.mac, timeout=scan_timeout)
-                if dev is not None:
-                    transport = BleTransport(self._on_data, self._on_disconnect)
-                    await transport.connect(dev)
-                    self._transport = transport
-                    self.state.connected = True
-                    self.state.transport = "ble"
-                    self.state.ble_address = transport.address
-                    if dev.name:
-                        self.state.speaker_name = dev.name
-                    self._user_powered_off = False
-                    self._start_heartbeat()
-                    self.start_keep_awake()
-                    await self.refresh()
-                    await self._apply_startup_volume()
-                    return self.snapshot()
-                ble_code = "speaker_off"
-                ble_error = "A caixa está totalmente desligada, ligue-a fisicamente."
+                candidates = await discover_partybox_ble_candidates(
+                    target_address=self.state.mac,
+                    timeout=scan_timeout,
+                )
+                if candidates:
+                    last_exc: Exception | None = None
+                    for dev in candidates:
+                        try:
+                            transport = BleTransport(self._on_data, self._on_disconnect)
+                            await transport.connect(dev)
+                            self._transport = transport
+                            self.state.connected = True
+                            self.state.transport = "ble"
+                            self.state.ble_address = transport.address
+                            if dev.name:
+                                self.state.speaker_name = dev.name
+                            self._user_powered_off = False
+                            self._save_config()
+                            self._start_heartbeat()
+                            self.start_keep_awake()
+                            await self.refresh()
+                            await self._apply_startup_volume()
+                            return self.snapshot()
+                        except Exception as exc:
+                            last_exc = exc
+                            log.warning("BLE candidate %s failed: %s", dev.address, exc)
+                    if last_exc is not None:
+                        ble_code, ble_error = _classify_connect_error(last_exc)
+                else:
+                    ble_code = "speaker_off"
+                    ble_error = "A caixa está totalmente desligada, ligue-a fisicamente."
             except Exception as exc:
                 ble_code, ble_error = _classify_connect_error(exc)
                 log.warning("BLE connect failed (%s): %s", ble_code, exc)
+
+            # 1b. Windows direct BLE fallback: when already playing A2DP audio, the speaker may
+            # stop advertising BLE, so try connecting directly to known cached/paired addresses.
+            if sys.platform == "win32" and ble_code != "bluetooth_off":
+                direct_addrs = [
+                    addr for addr in dict.fromkeys([self.state.ble_address, self.state.mac]) if addr
+                ]
+                for addr in direct_addrs:
+                    try:
+                        log.info("Trying direct Windows BLE connect to %s", addr)
+                        transport = BleTransport(self._on_data, self._on_disconnect)
+                        await transport.connect(addr, timeout=10.0)
+                        self._transport = transport
+                        self.state.connected = True
+                        self.state.transport = "ble"
+                        self.state.ble_address = transport.address
+                        self._user_powered_off = False
+                        self._save_config()
+                        self._start_heartbeat()
+                        self.start_keep_awake()
+                        await self.refresh()
+                        await self._apply_startup_volume()
+                        return self.snapshot()
+                    except Exception as exc:
+                        log.warning("Direct Windows BLE connect to %s failed: %s", addr, exc)
 
             # 2. Linux fallback: Classic Bluetooth ATT over L2CAP PSM 31 (when A2DP audio is connected)
             if sys.platform.startswith("linux") and ble_code != "bluetooth_off":

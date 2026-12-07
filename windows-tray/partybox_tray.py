@@ -258,8 +258,9 @@ class PartyBoxFlyout:
         self._build_ui()
         self.root.withdraw()
 
-        # Connect on startup in background
-        self._run_action(self.runner.client.connect())
+        # Connect on startup with automatic retries (Windows login Bluetooth/A2DP may still be settling)
+        self._startup_retry_delays = [1500, 6000, 12000]
+        self.root.after(self._startup_retry_delays.pop(0), self._startup_connect_attempt)
         self.root.after(4000, self._poll_state)
         self.root.after(3000, lambda: self.check_updates_async(notify_up_to_date=False))
 
@@ -695,6 +696,28 @@ class PartyBoxFlyout:
         self._vol_after_id = self.root.after(
             120, lambda: self._run_action(self.runner.client.set_volume(level=level))
         )
+
+    def _startup_connect_attempt(self) -> None:
+        if self.runner.client.is_connected:
+            return
+        self.status_lbl.configure(text="Procurando caixa...", text_color=TEXT_SECONDARY)
+
+        def _done(state: dict[str, Any] | None, err: Exception | None) -> None:
+            def _ui() -> None:
+                snap = state or self.runner.client.snapshot()
+                if snap.get("connected"):
+                    self._startup_retry_delays.clear()
+                    self._apply_state(snap, None)
+                elif self._startup_retry_delays:
+                    # Still warming up at Windows login; retry silently before showing an offline error
+                    delay = self._startup_retry_delays.pop(0)
+                    self.root.after(delay, self._startup_connect_attempt)
+                else:
+                    self._apply_state(snap, err)
+
+            self.root.after(0, _ui)
+
+        self.runner.submit(self.runner.client.connect(scan_timeout=7.0), _done)
 
     def _refresh_or_connect(self) -> None:
         if self.runner.client.is_connected:

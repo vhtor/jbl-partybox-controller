@@ -62,12 +62,12 @@ def find_paired_partybox_mac_linux() -> str | None:
     return None
 
 
-async def discover_partybox_ble(
+async def discover_partybox_ble_candidates(
     target_address: str | None = None,
     name_filter: str = "partybox",
     timeout: float = 6.0,
-) -> BLEDevice | None:
-    """Scan BLE and pick the best PartyBox GATT endpoint (preferring fddf service data)."""
+) -> list[BLEDevice]:
+    """Scan BLE and return ranked PartyBox GATT candidates (preferring fddf service data)."""
     found = await BleakScanner.discover(timeout=timeout, return_adv=True)
     candidates: list[tuple[int, int, BLEDevice]] = []
     target_upper = target_address.upper() if target_address else None
@@ -96,12 +96,31 @@ async def discover_partybox_ble(
         candidates.append((score, rssi, dev))
 
     if not candidates:
-        return None
+        return []
 
     candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    best = candidates[0][2]
-    log.info("Selected BLE candidate %s (%s) score=%d", best.address, best.name, candidates[0][0])
-    return best
+    log.info(
+        "Found %d BLE candidate(s); top=%s (%s) score=%d",
+        len(candidates),
+        candidates[0][2].address,
+        candidates[0][2].name,
+        candidates[0][0],
+    )
+    return [item[2] for item in candidates]
+
+
+async def discover_partybox_ble(
+    target_address: str | None = None,
+    name_filter: str = "partybox",
+    timeout: float = 6.0,
+) -> BLEDevice | None:
+    """Scan BLE and pick the best PartyBox GATT endpoint (preferring fddf service data)."""
+    candidates = await discover_partybox_ble_candidates(
+        target_address=target_address,
+        name_filter=name_filter,
+        timeout=timeout,
+    )
+    return candidates[0] if candidates else None
 
 
 class BleTransport:

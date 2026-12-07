@@ -179,7 +179,6 @@ class PartyBoxIndicator extends PanelMenu.Button {
         // Power row: Power On / Power Off
         const powerRow = new St.BoxLayout({
             style_class: 'partybox-button-row',
-            homogeneous: true,
             x_expand: true,
         });
 
@@ -240,7 +239,6 @@ class PartyBoxIndicator extends PanelMenu.Button {
         // Media controls row (3 equal-width buttons)
         const mediaRow = new St.BoxLayout({
             style_class: 'partybox-media-row',
-            homogeneous: true,
             x_expand: true,
         });
 
