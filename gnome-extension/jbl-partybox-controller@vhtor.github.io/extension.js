@@ -36,6 +36,9 @@ const TRANSLATIONS = {
         connectedWith: detail => `Connected · ${detail}`,
         muted: 'Muted',
         standbyDisconnected: 'Standby / Disconnected',
+        errBluetoothOff: 'Bluetooth is off or unavailable on this computer.',
+        errSpeakerOff: 'Speaker is completely powered off. Turn it on physically.',
+        errConnectFailed: 'Could not connect to the speaker. Make sure it is on and disconnected from the JBL app.',
     },
     pt_BR: {
         checkingDaemon: 'Verificando daemon...',
@@ -55,6 +58,9 @@ const TRANSLATIONS = {
         connectedWith: detail => `Conectada · ${detail}`,
         muted: 'Mudo',
         standbyDisconnected: 'Standby / Desconectada',
+        errBluetoothOff: 'Bluetooth desligado ou indisponível neste computador.',
+        errSpeakerOff: 'A caixa está totalmente desligada, ligue-a fisicamente.',
+        errConnectFailed: 'Não foi possível conectar à caixa. Verifique se ela está ligada e desconectada do app JBL.',
     },
 };
 
@@ -242,6 +248,7 @@ class PartyBoxIndicator extends PanelMenu.Button {
         this._errorItem.visible = false;
         this._errorLabel = new St.Label({text: '', style_class: 'partybox-error-label'});
         this._errorLabel.clutter_text.line_wrap = true;
+        this._errorLabel.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
         this._errorItem.add_child(this._errorLabel);
         menu.addMenuItem(this._errorItem);
 
@@ -447,7 +454,12 @@ class PartyBoxIndicator extends PanelMenu.Button {
             this._trackLabel.visible = false;
         }
 
-        const errMsg = errorText || state.last_error;
+        const localizedCodeErr = {
+            bluetooth_off: this._str.errBluetoothOff,
+            speaker_off: this._str.errSpeakerOff,
+            connect_failed: this._str.errConnectFailed,
+        }[state.last_error_code];
+        const errMsg = localizedCodeErr || errorText || state.last_error;
         if (errMsg && !state.connected) {
             this._errorLabel.text = errMsg;
             this._errorItem.visible = true;

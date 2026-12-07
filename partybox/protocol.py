@@ -151,6 +151,7 @@ class SpeakerState:
     song: str = ""
     artist: str = ""
     last_error: str | None = None
+    last_error_code: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     def apply_frame(self, cmd: int, payload: bytes) -> dict[str, Any]:
@@ -241,4 +242,5 @@ class SpeakerState:
             "song": self.song,
             "artist": self.artist,
             "last_error": self.last_error,
+            "last_error_code": self.last_error_code,
         }

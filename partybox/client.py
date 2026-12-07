@@ -34,6 +34,41 @@ from .transport import (
 log = logging.getLogger(__name__)
 
 
+def _classify_connect_error(exc: Exception) -> tuple[str, str]:
+    """Translate raw BLE / OS exceptions into an error code and a friendly user message."""
+    text = f"{type(exc).__name__} {exc}".lower()
+    if any(
+        token in text
+        for token in (
+            "no_bluetooth",
+            "no bluetooth adapters",
+            "powered_off",
+            "powered off",
+            "adapter not found",
+            "bluetooth is turned off",
+            "bluetoothnotavailable",
+            "radio is off",
+        )
+    ):
+        return ("bluetooth_off", "Bluetooth desligado ou indisponível neste computador.")
+    if any(
+        token in text
+        for token in (
+            "not found",
+            "timeout",
+            "timed out",
+            "no route to host",
+            "host is down",
+            "connection refused",
+        )
+    ):
+        return ("speaker_off", "A caixa está totalmente desligada, ligue-a fisicamente.")
+    return (
+        "connect_failed",
+        "Não foi possível conectar à caixa. Verifique se ela está ligada e desconectada do app JBL.",
+    )
+
+
 def _default_config_path() -> Path:
     if os.name == "nt":
         base = Path(os.environ.get("APPDATA", Path.home()))
@@ -214,6 +249,8 @@ class PartyBoxClient:
                 return self.snapshot()
 
             self.state.last_error = None
+            self.state.last_error_code = None
+            ble_code: str | None = None
             ble_error: str | None = None
 
             # 1. Try BLE discovery + connection
@@ -234,13 +271,14 @@ class PartyBoxClient:
                     await self.refresh()
                     await self._apply_startup_volume()
                     return self.snapshot()
+                ble_code = "speaker_off"
                 ble_error = "A caixa está totalmente desligada, ligue-a fisicamente."
             except Exception as exc:
-                ble_error = f"BLE: {exc}"
-                log.warning("BLE connect failed: %s", exc)
+                ble_code, ble_error = _classify_connect_error(exc)
+                log.warning("BLE connect failed (%s): %s", ble_code, exc)
 
             # 2. Linux fallback: Classic Bluetooth ATT over L2CAP PSM 31 (when A2DP audio is connected)
-            if sys.platform.startswith("linux"):
+            if sys.platform.startswith("linux") and ble_code != "bluetooth_off":
                 mac = self.state.mac or find_paired_partybox_mac_linux()
                 if mac:
                     try:
@@ -259,6 +297,7 @@ class PartyBoxClient:
                     except Exception as exc:
                         log.warning("Classic ATT fallback failed: %s", exc)
 
+            self.state.last_error_code = ble_code
             self.state.last_error = ble_error
 
             raise RuntimeError(self.state.last_error or "Não foi possível conectar à PartyBox")
