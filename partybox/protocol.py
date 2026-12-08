@@ -25,6 +25,9 @@ CMD_DEVICE_ACTION = 0x03
 CMD_REQ_DEV_INFO = 0x11
 CMD_RESP_DEV_INFO = 0x12
 CMD_SET_DEV_INFO = 0x13
+CMD_REQ_LIGHT_INFO = 0x31
+CMD_RESP_LIGHT_INFO = 0x32
+CMD_SET_LIGHT_INFO = 0x33
 CMD_REQ_PLAYER_INFO = 0x41
 CMD_RESP_PLAYER_INFO = 0x42
 CMD_SET_PLAYER_INFO = 0x43
@@ -63,6 +66,41 @@ def cmd_req_dev_info() -> bytes:
 
 def cmd_req_player_info() -> bytes:
     return build_frame(CMD_REQ_PLAYER_INFO)
+
+
+def cmd_req_light_info() -> bytes:
+    return build_frame(CMD_REQ_LIGHT_INFO)
+
+
+def cmd_set_light_switch(enabled: bool, dev_idx: int = 0) -> bytes:
+    return build_frame(CMD_SET_LIGHT_INFO, [dev_idx, 0x99, 0x01, 0x01 if enabled else 0x00])
+
+
+def cmd_set_light_pattern(pattern: int, dev_idx: int = 0) -> bytes:
+    return build_frame(CMD_SET_LIGHT_INFO, [dev_idx, 0x31, 0x01, int(pattern) & 0xFF])
+
+
+def cmd_set_light_color(r: int, g: int, b: int, static: bool = True, dev_idx: int = 0) -> bytes:
+    return build_frame(
+        CMD_SET_LIGHT_INFO,
+        [dev_idx, 0x36, 0x01, 0x01 if static else 0x00, 0x32, 0x03, r & 0xFF, g & 0xFF, b & 0xFF],
+    )
+
+
+def parse_hex_color(color: str) -> tuple[int, int, int]:
+    """Parse '#rrggbb' or 'rrggbb' into an (r, g, b) tuple."""
+    s = str(color).strip().lstrip("#")
+    if len(s) != 6:
+        raise ValueError(f"Invalid hex color: {color!r}")
+    r = int(s[0:2], 16)
+    g = int(s[2:4], 16)
+    b = int(s[4:6], 16)
+    return (r, g, b)
+
+
+def normalize_hex_color(color: str) -> str:
+    r, g, b = parse_hex_color(color)
+    return f"#{r:02x}{g:02x}{b:02x}"
 
 
 def cmd_power_on() -> bytes:
@@ -150,6 +188,9 @@ class SpeakerState:
     playback_status: str = "stopped"
     song: str = ""
     artist: str = ""
+    light_enabled: bool = True
+    light_color: str = "#ff5500"
+    light_pattern: int | None = None
     last_error: str | None = None
     last_error_code: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
@@ -192,6 +233,24 @@ class SpeakerState:
                 if name:
                     self.speaker_name = name
                     parsed["speaker_name"] = name
+            return parsed
+
+        if cmd == CMD_RESP_LIGHT_INFO and len(payload) >= 1:
+            tlv = _parse_tlv(payload, start_offset=1)
+            parsed = {"type": "light_info"}
+            if 0x31 in tlv and len(tlv[0x31]) >= 1:
+                self.light_pattern = tlv[0x31][0]
+                parsed["light_pattern"] = self.light_pattern
+            if 0x99 in tlv and len(tlv[0x99]) >= 1:
+                self.light_enabled = bool(tlv[0x99][0])
+                parsed["light_enabled"] = self.light_enabled
+            elif self.light_pattern is not None:
+                self.light_enabled = self.light_pattern != 0
+                parsed["light_enabled"] = self.light_enabled
+            if 0x32 in tlv and len(tlv[0x32]) >= 3:
+                r, g, b = tlv[0x32][:3]
+                self.light_color = f"#{r:02x}{g:02x}{b:02x}"
+                parsed["light_color"] = self.light_color
             return parsed
 
         if cmd == CMD_RESP_PLAYER_INFO and len(payload) >= 1:
@@ -241,6 +300,9 @@ class SpeakerState:
             "playback_status": self.playback_status,
             "song": self.song,
             "artist": self.artist,
+            "light_enabled": self.light_enabled,
+            "light_color": self.light_color,
+            "light_pattern": self.light_pattern,
             "last_error": self.last_error,
             "last_error_code": self.last_error_code,
         }

@@ -204,6 +204,26 @@
     max-width: 268px;
 }
 
+.partybox-light-card {
+    spacing: 8px;
+    padding: 9px 12px;
+}
+
+.partybox-light-dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 999px;
+}
+
+.partybox-color-ring-box {
+    padding: 2px 0;
+}
+
+.partybox-color-ring {
+    width: 116px;
+    height: 116px;
+}
+
 .partybox-settings-card {
     spacing: 7px;
     padding: 10px 12px;

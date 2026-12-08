@@ -108,6 +108,17 @@ def create_app(client: PartyBoxClient) -> web.Application:
         except Exception as exc:
             return _err(exc, status=503)
 
+    async def handle_light(request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+            enabled = body.get("enabled")
+            color = body.get("color")
+            return _ok(await client.set_light(enabled=enabled, color=color))
+        except (ValueError, TypeError) as exc:
+            return _err(exc, status=400)
+        except Exception as exc:
+            return _err(exc, status=503)
+
     app.add_routes(
         [
             web.get("/status", handle_status),
@@ -120,6 +131,7 @@ def create_app(client: PartyBoxClient) -> web.Application:
             web.post("/volume", handle_volume),
             web.post("/mute", handle_mute),
             web.post("/media", handle_media),
+            web.post("/light", handle_light),
         ]
     )
 

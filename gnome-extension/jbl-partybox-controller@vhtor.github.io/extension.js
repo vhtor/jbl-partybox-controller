@@ -26,6 +26,7 @@ const TRANSLATIONS = {
         poweringOff: 'Powering off...',
         poweringOnStatus: '● Powering on speaker...',
         poweringOffStatus: '● Powering off speaker...',
+        lights: 'Lights',
         keepAwake: 'Keep awake',
         startupVolumeOnConnect: 'Startup volume on connect',
         sendingCommand: 'Sending command...',
@@ -49,6 +50,7 @@ const TRANSLATIONS = {
         poweringOff: 'Desligando...',
         poweringOnStatus: '● Ligando caixa...',
         poweringOffStatus: '● Desligando caixa...',
+        lights: 'Luzes',
         keepAwake: 'Manter ligada',
         startupVolumeOnConnect: 'Volume inicial ao conectar',
         sendingCommand: 'Enviando comando...',
@@ -76,6 +78,57 @@ function getLocaleStrings() {
     return TRANSLATIONS.en;
 }
 
+function hsvToRgb(h, s, v) {
+    const i = Math.floor(h * 6);
+    const f = h * 6 - i;
+    const p = v * (1 - s);
+    const q = v * (1 - f * s);
+    const t = v * (1 - (1 - f) * s);
+    let r = 0, g = 0, b = 0;
+    switch (i % 6) {
+    case 0: r = v; g = t; b = p; break;
+    case 1: r = q; g = v; b = p; break;
+    case 2: r = p; g = v; b = t; break;
+    case 3: r = p; g = q; b = v; break;
+    case 4: r = t; g = p; b = v; break;
+    case 5: r = v; g = p; b = q; break;
+    }
+    return [r, g, b];
+}
+
+function rgbToHue(r, g, b) {
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const d = max - min;
+    if (d === 0)
+        return 0;
+    let h = 0;
+    if (max === r)
+        h = ((g - b) / d) % 6;
+    else if (max === g)
+        h = (b - r) / d + 2;
+    else
+        h = (r - g) / d + 4;
+    h /= 6;
+    return h < 0 ? h + 1 : h;
+}
+
+function hexToRgbUnit(hex) {
+    const s = (hex || '#ff5500').replace('#', '').trim();
+    if (s.length !== 6)
+        return [1, 0.33, 0];
+    return [
+        parseInt(s.slice(0, 2), 16) / 255,
+        parseInt(s.slice(2, 4), 16) / 255,
+        parseInt(s.slice(4, 6), 16) / 255,
+    ];
+}
+
+function rgbUnitToHex(r, g, b) {
+    const toHex = x => Math.max(0, Math.min(255, Math.round(x * 255))).toString(16).padStart(2, '0');
+    return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
 const PartyBoxIndicator = GObject.registerClass(
 class PartyBoxIndicator extends PanelMenu.Button {
     _init(extension) {
@@ -88,9 +141,14 @@ class PartyBoxIndicator extends PanelMenu.Button {
         this._updatingStartupControls = false;
         this._volumeDebounceId = null;
         this._startupVolDebounceId = null;
+        this._lightDebounceId = null;
         this._pollId = null;
         this._busy = false;
         this._powerBusy = false;
+        this._lightHue = rgbToHue(1, 0x55 / 255, 0);
+        this._lightColor = '#ff5500';
+        this._lightEnabled = true;
+        this._draggingRing = false;
 
         this._jblIcon = Gio.icon_new_for_string(`${extension.path}/icons/jbl-partybox.svg`);
         this._jblMutedIcon = Gio.icon_new_for_string(`${extension.path}/icons/jbl-partybox-muted.svg`);
@@ -142,6 +200,7 @@ class PartyBoxIndicator extends PanelMenu.Button {
             else
                 ctrl.remove_style_class_name('partybox-control-disabled');
         }
+        this._colorRing?.queue_repaint();
         if (busy) {
             this._powerOnBtn.label = mode === 'on' ? this._str.poweringOn : this._str.powerOn;
             this._powerOffBtn.label = mode === 'off' ? this._str.poweringOff : this._str.powerOff;
@@ -355,6 +414,89 @@ class PartyBoxIndicator extends PanelMenu.Button {
         this._trackLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         container.add_child(this._trackLabel);
 
+        // Lights card (switch + collapsible Cairo color ring)
+        const lightCard = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            style_class: 'partybox-card partybox-light-card',
+            x_expand: true,
+        });
+
+        this._lightSwitch = new PopupMenu.Switch(true);
+        this._lightSwitch.reactive = false;
+        const lightRowBox = new St.BoxLayout({
+            style_class: 'partybox-switch-row-box',
+            x_expand: true,
+        });
+        this._lightDot = new St.Widget({
+            style_class: 'partybox-light-dot',
+            y_align: Clutter.ActorAlign.CENTER,
+            style: `background-color: ${this._lightColor};`,
+        });
+        const lightLbl = new St.Label({
+            text: this._str.lights,
+            style_class: 'partybox-switch-label',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._lightSwitch.y_align = Clutter.ActorAlign.CENTER;
+        lightRowBox.add_child(this._lightDot);
+        lightRowBox.add_child(lightLbl);
+        lightRowBox.add_child(this._lightSwitch);
+
+        const lightRow = new St.Button({
+            child: lightRowBox,
+            style_class: 'partybox-switch-row',
+            x_expand: true,
+        });
+        lightRow.connect('clicked', () => {
+            if (this._updatingStartupControls || this._powerBusy)
+                return;
+            const nextState = !this._lightSwitch.state;
+            this._lightSwitch.state = nextState;
+            this._lightEnabled = nextState;
+            this._colorRingBox.visible = nextState;
+            this._updateLightDot();
+            this._sendCommand('POST', '/light', {
+                enabled: nextState,
+                color: nextState ? this._lightColor : null,
+            });
+        });
+        lightCard.add_child(lightRow);
+
+        this._colorRingBox = new St.BoxLayout({
+            style_class: 'partybox-color-ring-box',
+            x_align: Clutter.ActorAlign.CENTER,
+            x_expand: true,
+        });
+        this._colorRing = new St.DrawingArea({
+            style_class: 'partybox-color-ring',
+            width: 116,
+            height: 116,
+            reactive: true,
+        });
+        this._colorRing.connect('repaint', area => this._drawColorRing(area));
+        this._colorRing.connect('button-press-event', (_actor, event) => {
+            if (this._powerBusy)
+                return Clutter.EVENT_STOP;
+            this._draggingRing = true;
+            this._pickColorFromEvent(event);
+            return Clutter.EVENT_STOP;
+        });
+        this._colorRing.connect('motion-event', (_actor, event) => {
+            if (!this._draggingRing || this._powerBusy)
+                return Clutter.EVENT_PROPAGATE;
+            this._pickColorFromEvent(event);
+            return Clutter.EVENT_STOP;
+        });
+        this._colorRing.connect('button-release-event', () => {
+            this._draggingRing = false;
+            return Clutter.EVENT_STOP;
+        });
+        this._colorRingBox.add_child(this._colorRing);
+        lightCard.add_child(this._colorRingBox);
+        container.add_child(lightCard);
+
         // Settings card (direct switches + startup volume slider)
         const settingsCard = new St.BoxLayout({
             orientation: Clutter.Orientation.VERTICAL,
@@ -432,6 +574,8 @@ class PartyBoxIndicator extends PanelMenu.Button {
             prevBtn,
             playPauseBtn,
             nextBtn,
+            lightRow,
+            this._colorRing,
             keepAwakeRow,
             startupRow,
             this._startupSlider,
@@ -482,6 +626,91 @@ class PartyBoxIndicator extends PanelMenu.Button {
             onToggle(nextState);
         });
         return btn;
+    }
+
+    _updateLightDot() {
+        const bg = this._lightEnabled ? this._lightColor : '#4b5563';
+        this._lightDot.set_style(`background-color: ${bg};`);
+    }
+
+    _drawColorRing(area) {
+        const cr = area.get_context();
+        const [w, h] = area.get_surface_size();
+        const cx = w / 2;
+        const cy = h / 2;
+        const ringWidth = 14;
+        const radius = Math.min(cx, cy) - ringWidth / 2 - 4;
+        const segments = 120;
+        const step = (2 * Math.PI) / segments;
+
+        cr.setLineWidth(ringWidth);
+        for (let i = 0; i < segments; i++) {
+            const a0 = i * step;
+            const a1 = a0 + step + 0.02;
+            const [r, g, b] = hsvToRgb(i / segments, 1, 1);
+            cr.setSourceRGBA(r, g, b, this._powerBusy ? 0.4 : 1.0);
+            cr.arc(cx, cy, radius, a0, a1);
+            cr.stroke();
+        }
+
+        // Center preview swatch
+        const previewR = Math.max(14, radius - ringWidth / 2 - 8);
+        const [pr, pg, pb] = hexToRgbUnit(this._lightColor);
+        cr.arc(cx, cy, previewR, 0, 2 * Math.PI);
+        cr.setSourceRGBA(pr, pg, pb, this._powerBusy ? 0.35 : 1.0);
+        cr.fillPreserve();
+        cr.setLineWidth(2);
+        cr.setSourceRGBA(0.24, 0.24, 0.30, 1.0);
+        cr.stroke();
+
+        // Selector knob on the ring
+        const angle = this._lightHue * 2 * Math.PI;
+        const kx = cx + Math.cos(angle) * radius;
+        const ky = cy + Math.sin(angle) * radius;
+        cr.arc(kx, ky, 7, 0, 2 * Math.PI);
+        cr.setSourceRGBA(1, 1, 1, this._powerBusy ? 0.45 : 1.0);
+        cr.fillPreserve();
+        cr.setLineWidth(2);
+        cr.setSourceRGBA(0.09, 0.09, 0.11, 1.0);
+        cr.stroke();
+
+        cr.$dispose();
+    }
+
+    _pickColorFromEvent(event) {
+        const [stageX, stageY] = event.get_coords();
+        const [ok, localX, localY] = this._colorRing.transform_stage_point(stageX, stageY);
+        if (!ok)
+            return;
+        const cx = this._colorRing.width / 2;
+        const cy = this._colorRing.height / 2;
+        const dx = localX - cx;
+        const dy = localY - cy;
+        if (Math.hypot(dx, dy) < 6)
+            return;
+        let hue = Math.atan2(dy, dx) / (2 * Math.PI);
+        if (hue < 0)
+            hue += 1;
+        this._lightHue = hue;
+        const [r, g, b] = hsvToRgb(hue, 1, 1);
+        this._lightColor = rgbUnitToHex(r, g, b);
+        this._lightEnabled = true;
+        this._lightSwitch.state = true;
+        this._updateLightDot();
+        this._colorRing.queue_repaint();
+        this._scheduleLightColorSend(this._lightColor);
+    }
+
+    _scheduleLightColorSend(hexColor) {
+        if (this._lightDebounceId) {
+            GLib.source_remove(this._lightDebounceId);
+            this._lightDebounceId = null;
+        }
+        this._lightDebounceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 120, () => {
+            this._lightDebounceId = null;
+            this._sendCommand('POST', '/light', {enabled: true, color: hexColor});
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _stepVolume(delta) {
@@ -537,6 +766,10 @@ class PartyBoxIndicator extends PanelMenu.Button {
         if (this._startupVolDebounceId) {
             GLib.source_remove(this._startupVolDebounceId);
             this._startupVolDebounceId = null;
+        }
+        if (this._lightDebounceId) {
+            GLib.source_remove(this._lightDebounceId);
+            this._lightDebounceId = null;
         }
         this._startupVolDebounceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 180, () => {
             this._startupVolDebounceId = null;
@@ -701,6 +934,21 @@ class PartyBoxIndicator extends PanelMenu.Button {
             this._startupVolLabel.text = `${pct}%`;
             this._updatingStartupControls = false;
         }
+
+        if (state.light_enabled !== undefined || state.light_color !== undefined) {
+            const lightOn = Boolean(state.light_enabled);
+            const hex = state.light_color || this._lightColor;
+            this._lightEnabled = lightOn;
+            this._lightColor = hex;
+            const [r, g, b] = hexToRgbUnit(hex);
+            this._lightHue = rgbToHue(r, g, b);
+            this._updatingStartupControls = true;
+            this._lightSwitch.state = lightOn;
+            this._updatingStartupControls = false;
+            this._colorRingBox.visible = lightOn;
+            this._updateLightDot();
+            this._colorRing.queue_repaint();
+        }
     }
 
     destroy() {
@@ -715,6 +963,10 @@ class PartyBoxIndicator extends PanelMenu.Button {
         if (this._startupVolDebounceId) {
             GLib.source_remove(this._startupVolDebounceId);
             this._startupVolDebounceId = null;
+        }
+        if (this._lightDebounceId) {
+            GLib.source_remove(this._lightDebounceId);
+            this._lightDebounceId = null;
         }
         if (this._menuOpenChangedId && this.menu) {
             this.menu.disconnect(this._menuOpenChangedId);

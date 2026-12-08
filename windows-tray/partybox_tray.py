@@ -7,7 +7,9 @@ Auto-dismisses when clicking outside or pressing Escape.
 from __future__ import annotations
 
 import asyncio
+import colorsys
 import ctypes
+import math
 import sys
 import threading
 import time
@@ -26,7 +28,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 
 import customtkinter as ctk
 import pystray
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 from partybox.client import PartyBoxClient
 from partybox.protocol import VOLUME_MAX
@@ -198,6 +200,131 @@ def _make_media_icon(kind: str, display_size: int = 14) -> ctk.CTkImage:
     return ctk.CTkImage(light_image=hi_dpi_img, dark_image=hi_dpi_img, size=(display_size, display_size))
 
 
+class ColorRingWidget(tk.Canvas):
+    """Interactive 360-degree hue color ring for static RGB light selection."""
+
+    def __init__(
+        self,
+        master: tk.Misc,
+        size: int = 112,
+        ring_width: int = 15,
+        bg_color: str = BG_CARD,
+        initial_color: str = "#ff5500",
+        on_change: Callable[[str], None] | None = None,
+    ) -> None:
+        super().__init__(
+            master,
+            width=size,
+            height=size,
+            bg=bg_color,
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2",
+        )
+        self._size = size
+        self._ring_width = ring_width
+        self._outer_r = (size / 2.0) - 6.0
+        self._inner_r = self._outer_r - ring_width
+        self._mid_r = (self._outer_r + self._inner_r) / 2.0
+        self._on_change = on_change
+        self._disabled = False
+        self._hue = 0.0
+        self._color = "#ff5500"
+
+        self._ring_photo = self._render_ring_image(size, self._outer_r, self._inner_r)
+        self.create_image(size / 2.0, size / 2.0, image=self._ring_photo)
+
+        cx = cy = size / 2.0
+        preview_r = max(14.0, self._inner_r - 9.0)
+        self._preview_id = self.create_oval(
+            cx - preview_r,
+            cy - preview_r,
+            cx + preview_r,
+            cy + preview_r,
+            fill=self._color,
+            outline="#383844",
+            width=2,
+        )
+        self._knob_id = self.create_oval(0, 0, 0, 0, fill="#ffffff", outline="#18181c", width=2)
+
+        self.set_color(initial_color)
+        self.bind("<Button-1>", self._handle_pointer)
+        self.bind("<B1-Motion>", self._handle_pointer)
+
+    @staticmethod
+    def _render_ring_image(size: int, outer_r: float, inner_r: float) -> ImageTk.PhotoImage:
+        scale = 2
+        s = size * scale
+        cx = cy = s / 2.0
+        ro = outer_r * scale
+        ri = inner_r * scale
+        img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+        px = img.load()
+        for y in range(s):
+            dy = y + 0.5 - cy
+            for x in range(s):
+                dx = x + 0.5 - cx
+                dist = math.hypot(dx, dy)
+                if dist < ri - 1.5 or dist > ro + 1.5:
+                    continue
+                alpha_outer = max(0.0, min(1.0, ro + 0.75 - dist))
+                alpha_inner = max(0.0, min(1.0, dist - (ri - 0.75)))
+                alpha = int(round(min(alpha_outer, alpha_inner) * 255))
+                if alpha <= 0:
+                    continue
+                hue = (math.atan2(dy, dx) / (2.0 * math.pi)) % 1.0
+                r, g, b = colorsys.hsv_to_rgb(hue, 1.0, 1.0)
+                px[x, y] = (int(r * 255), int(g * 255), int(b * 255), alpha)
+        resampling = getattr(Image, "Resampling", Image).LANCZOS
+        downscaled = img.resize((size, size), resampling)
+        return ImageTk.PhotoImage(downscaled)
+
+    def _update_visuals(self) -> None:
+        cx = cy = self._size / 2.0
+        angle = self._hue * 2.0 * math.pi
+        kx = cx + math.cos(angle) * self._mid_r
+        ky = cy + math.sin(angle) * self._mid_r
+        kr = 7.0
+        self.coords(self._knob_id, kx - kr, ky - kr, kx + kr, ky + kr)
+        self.itemconfigure(self._preview_id, fill=self._color if not self._disabled else "#3a3a45")
+        self.itemconfigure(self._knob_id, fill="#ffffff" if not self._disabled else "#6b7280")
+
+    def set_color(self, hex_color: str) -> None:
+        s = str(hex_color or "#ff5500").strip().lstrip("#")
+        if len(s) != 6:
+            return
+        try:
+            r = int(s[0:2], 16) / 255.0
+            g = int(s[2:4], 16) / 255.0
+            b = int(s[4:6], 16) / 255.0
+        except ValueError:
+            return
+        h, _sat, _val = colorsys.rgb_to_hsv(r, g, b)
+        self._hue = h
+        self._color = f"#{s.lower()}"
+        self._update_visuals()
+
+    def set_disabled(self, disabled: bool) -> None:
+        self._disabled = bool(disabled)
+        self.configure(cursor="" if self._disabled else "hand2")
+        self._update_visuals()
+
+    def _handle_pointer(self, event: tk.Event) -> None:
+        if self._disabled:
+            return
+        cx = cy = self._size / 2.0
+        dx = event.x - cx
+        dy = event.y - cy
+        if math.hypot(dx, dy) < 6.0:
+            return
+        self._hue = (math.atan2(dy, dx) / (2.0 * math.pi)) % 1.0
+        r, g, b = colorsys.hsv_to_rgb(self._hue, 1.0, 1.0)
+        self._color = f"#{int(round(r * 255)):02x}{int(round(g * 255)):02x}{int(round(b * 255)):02x}"
+        self._update_visuals()
+        if self._on_change:
+            self._on_change(self._color)
+
+
 class AsyncRunner:
     """Runs the PartyBoxClient asyncio loop in a dedicated background thread."""
 
@@ -249,6 +376,7 @@ class PartyBoxFlyout:
         self._updating_slider = False
         self._power_busy = False
         self._vol_after_id: str | None = None
+        self._light_after_id: str | None = None
         self._focus_check_id: str | None = None
         self._visible = False
         self._modal_open = False
@@ -496,6 +624,54 @@ class PartyBoxFlyout:
         )
         self.next_btn.grid(row=0, column=2, sticky="ew", padx=(4, 0))
 
+        # Lights card (switch + collapsible color ring)
+        light_card = ctk.CTkFrame(pad, fg_color=BG_CARD, corner_radius=10)
+        light_card.pack(fill="x", pady=(0, 12))
+
+        light_inner = ctk.CTkFrame(light_card, fg_color="transparent")
+        light_inner.pack(fill="x", padx=12, pady=9)
+
+        light_header = ctk.CTkFrame(light_inner, fg_color="transparent")
+        light_header.pack(fill="x")
+
+        self.light_enabled_var = ctk.BooleanVar(value=self.runner.client.light_enabled)
+        self.light_switch = ctk.CTkSwitch(
+            light_header,
+            text="Luzes",
+            variable=self.light_enabled_var,
+            switch_width=32,
+            switch_height=16,
+            progress_color=ACCENT_JBL,
+            button_color="#ffffff",
+            fg_color="#3f3f4a",
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family=font_body, size=11),
+            command=self._on_light_toggle,
+        )
+        self.light_switch.pack(side="left", fill="x", expand=True)
+
+        self.light_dot = ctk.CTkFrame(
+            light_header,
+            width=12,
+            height=12,
+            corner_radius=6,
+            fg_color=self.runner.client.light_color if self.runner.client.light_enabled else "#4b5563",
+        )
+        self.light_dot.pack(side="right")
+
+        self.color_ring_wrap = ctk.CTkFrame(light_inner, fg_color="transparent")
+        self.color_ring = ColorRingWidget(
+            self.color_ring_wrap,
+            size=112,
+            ring_width=15,
+            bg_color=BG_CARD,
+            initial_color=self.runner.client.light_color,
+            on_change=self._on_light_color_change,
+        )
+        self.color_ring.pack()
+        if self.runner.client.light_enabled:
+            self.color_ring_wrap.pack(pady=(8, 2))
+
         # Settings card with compact switches
         settings_card = ctk.CTkFrame(pad, fg_color=BG_CARD, corner_radius=10)
         settings_card.pack(fill="x")
@@ -636,11 +812,17 @@ class PartyBoxFlyout:
             (self.sv_plus_btn, BG_BUTTON, TEXT_PRIMARY),
         ]
         self._lockable_sliders = [self.vol_slider, self.sv_slider]
-        self._lockable_switches = [self.keep_awake_switch, self.autostart_switch, self.sv_enabled_switch]
+        self._lockable_switches = [
+            self.light_switch,
+            self.keep_awake_switch,
+            self.autostart_switch,
+            self.sv_enabled_switch,
+        ]
 
     def _set_power_busy(self, busy: bool, mode: str | None = None) -> None:
         self._power_busy = busy
         state = "disabled" if busy else "normal"
+        self.color_ring.set_disabled(busy)
         for btn, normal_bg, normal_fg in self._lockable_buttons:
             btn.configure(
                 state=state,
@@ -819,6 +1001,43 @@ class PartyBoxFlyout:
 
         self.runner.submit(_apply())
 
+    def _sync_light_ring_visibility(self, enabled: bool) -> None:
+        is_packed = bool(self.color_ring_wrap.winfo_manager())
+        if enabled and not is_packed:
+            self.color_ring_wrap.pack(pady=(8, 2))
+            if self._visible:
+                self.root.after(10, self.show_near_tray)
+        elif not enabled and is_packed:
+            self.color_ring_wrap.pack_forget()
+            if self._visible:
+                self.root.after(10, self.show_near_tray)
+
+    def _on_light_toggle(self) -> None:
+        if self._power_busy:
+            return
+        enabled = bool(self.light_enabled_var.get())
+        self._sync_light_ring_visibility(enabled)
+        self.light_dot.configure(fg_color=self.runner.client.light_color if enabled else "#4b5563")
+        self._run_action(
+            self.runner.client.set_light(
+                enabled=enabled,
+                color=self.runner.client.light_color if enabled else None,
+            )
+        )
+
+    def _on_light_color_change(self, hex_color: str) -> None:
+        if self._power_busy:
+            return
+        self.light_dot.configure(fg_color=hex_color)
+        if not self.light_enabled_var.get():
+            self.light_enabled_var.set(True)
+            self._sync_light_ring_visibility(True)
+        if self._light_after_id:
+            self.root.after_cancel(self._light_after_id)
+        self._light_after_id = self.root.after(
+            120, lambda: self._run_action(self.runner.client.set_light(enabled=True, color=hex_color))
+        )
+
     def _step_volume(self, delta: int) -> None:
         if self._power_busy:
             return
@@ -959,6 +1178,15 @@ class PartyBoxFlyout:
             self.status_lbl.configure(text="● Standby / Desconectada", text_color=TEXT_SECONDARY)
             self.vol_lbl.configure(text="--%")
             self.play_btn.configure(image=self._icon_play)
+
+        if "light_enabled" in state:
+            light_on = bool(state.get("light_enabled"))
+            light_hex = state.get("light_color") or self.runner.client.light_color
+            if bool(self.light_enabled_var.get()) != light_on:
+                self.light_enabled_var.set(light_on)
+            self._sync_light_ring_visibility(light_on)
+            self.color_ring.set_color(light_hex)
+            self.light_dot.configure(fg_color=light_hex if light_on else "#4b5563")
 
         msg = str(err) if err else (state.get("last_error") if not state.get("connected") else "")
         self.error_lbl.configure(text=msg or "")

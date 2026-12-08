@@ -19,10 +19,16 @@ from .protocol import (
     cmd_power_off,
     cmd_power_on,
     cmd_req_dev_info,
+    cmd_req_light_info,
     cmd_req_player_info,
+    cmd_set_light_color,
+    cmd_set_light_pattern,
+    cmd_set_light_switch,
     cmd_set_mute,
     cmd_set_volume,
+    normalize_hex_color,
     parse_frames,
+    parse_hex_color,
 )
 from .transport import (
     BleTransport,
@@ -109,12 +115,23 @@ class PartyBoxClient:
         self.startup_volume_percent: int = _snap_percent_to_hardware(int(saved.get("startup_volume_percent", 69)))
         self.keep_awake: bool = bool(saved.get("keep_awake", False))
         self.keep_awake_interval_sec: int = max(60, int(saved.get("keep_awake_interval_sec", 900)))
+        self.light_pref_set: bool = bool(saved.get("light_pref_set", False))
+        self.light_enabled: bool = bool(saved.get("light_enabled", True))
+        try:
+            self.light_color: str = normalize_hex_color(saved.get("light_color", "#ff5500"))
+        except ValueError:
+            self.light_color = "#ff5500"
+        self.state.light_enabled = self.light_enabled
+        self.state.light_color = self.light_color
 
     def snapshot(self) -> dict[str, Any]:
         data = self.state.to_dict()
         data["startup_volume_enabled"] = self.startup_volume_enabled
         data["startup_volume_percent"] = self.startup_volume_percent
         data["keep_awake"] = self.keep_awake
+        if self.light_pref_set:
+            data["light_enabled"] = self.light_enabled
+            data["light_color"] = self.light_color
         return data
 
     def update_settings(
@@ -205,6 +222,9 @@ class PartyBoxClient:
                 "startup_volume_percent": self.startup_volume_percent,
                 "keep_awake": self.keep_awake,
                 "keep_awake_interval_sec": self.keep_awake_interval_sec,
+                "light_pref_set": self.light_pref_set,
+                "light_enabled": self.light_enabled,
+                "light_color": self.light_color,
             }
             self._config_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
         except Exception as exc:
@@ -287,6 +307,7 @@ class PartyBoxClient:
                             self.start_keep_awake()
                             await self.refresh()
                             await self._apply_startup_volume()
+                            await self._apply_saved_light()
                             return self.snapshot()
                         except Exception as exc:
                             last_exc = exc
@@ -321,6 +342,7 @@ class PartyBoxClient:
                         self.start_keep_awake()
                         await self.refresh()
                         await self._apply_startup_volume()
+                        await self._apply_saved_light()
                         return self.snapshot()
                     except Exception as exc:
                         log.warning("Direct Windows BLE connect to %s failed: %s", addr, exc)
@@ -341,6 +363,7 @@ class PartyBoxClient:
                         self.start_keep_awake()
                         await self.refresh()
                         await self._apply_startup_volume()
+                        await self._apply_saved_light()
                         return self.snapshot()
                     except Exception as exc:
                         log.warning("Classic ATT fallback failed: %s", exc)
@@ -361,6 +384,31 @@ class PartyBoxClient:
             await asyncio.sleep(0.15)
         except Exception as exc:
             log.warning("Failed to apply startup volume: %s", exc)
+
+    async def _send_light_state(self, enabled: bool, color: str) -> None:
+        if not enabled:
+            await self._send_raw(cmd_set_light_switch(False))
+            await asyncio.sleep(0.08)
+            await self._send_raw(cmd_set_light_pattern(0))
+        else:
+            r, g, b = parse_hex_color(color)
+            await self._send_raw(cmd_set_light_switch(True))
+            await asyncio.sleep(0.08)
+            await self._send_raw(cmd_set_light_pattern(13))  # Freeze (static light mode)
+            await asyncio.sleep(0.08)
+            await self._send_raw(cmd_set_light_color(r, g, b, static=True))
+        await asyncio.sleep(0.12)
+
+    async def _apply_saved_light(self) -> None:
+        if not self.light_pref_set or not self.is_connected:
+            return
+        try:
+            log.info("Applying saved light state: enabled=%s color=%s", self.light_enabled, self.light_color)
+            await self._send_light_state(self.light_enabled, self.light_color)
+            self.state.light_enabled = self.light_enabled
+            self.state.light_color = self.light_color
+        except Exception as exc:
+            log.warning("Failed to apply saved light state: %s", exc)
 
     async def disconnect(self) -> dict[str, Any]:
         self._stop_heartbeat()
@@ -383,12 +431,14 @@ class PartyBoxClient:
             await self.connect()
 
     async def refresh(self) -> dict[str, Any]:
-        """Request fresh device info (battery/source/firmware) and player info (volume/mute/playback)."""
+        """Request fresh device info, player info, and light info."""
         await self._ensure_connected()
         await self._send_raw(cmd_req_dev_info())
-        await asyncio.sleep(0.25)
+        await asyncio.sleep(0.2)
         await self._send_raw(cmd_req_player_info())
-        await asyncio.sleep(0.35)
+        await asyncio.sleep(0.2)
+        await self._send_raw(cmd_req_light_info())
+        await asyncio.sleep(0.25)
         return self.snapshot()
 
     async def power_on(self) -> dict[str, Any]:
@@ -399,6 +449,7 @@ class PartyBoxClient:
         await asyncio.sleep(0.6)
         await self.refresh()
         await self._apply_startup_volume()
+        await self._apply_saved_light()
         return self.snapshot()
 
     async def power_off(self) -> dict[str, Any]:
@@ -441,4 +492,21 @@ class PartyBoxClient:
         elif act == "pause":
             self.state.playback_status = "paused"
         await asyncio.sleep(0.2)
+        return self.snapshot()
+
+    async def set_light(self, enabled: bool | None = None, color: str | None = None) -> dict[str, Any]:
+        """Turn PartyBox lights off or set a static RGB color, persisted across reconnects."""
+        if color is not None:
+            self.light_color = normalize_hex_color(color)
+            self.state.light_color = self.light_color
+            if enabled is None:
+                enabled = True
+        if enabled is not None:
+            self.light_enabled = bool(enabled)
+            self.state.light_enabled = self.light_enabled
+        self.light_pref_set = True
+        self._save_config()
+
+        if self.is_connected:
+            await self._send_light_state(self.light_enabled, self.light_color)
         return self.snapshot()
