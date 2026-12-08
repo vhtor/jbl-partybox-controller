@@ -216,12 +216,22 @@
 }
 
 .partybox-color-ring-box {
+    spacing: 8px;
     padding: 2px 0;
 }
 
 .partybox-color-ring {
     width: 116px;
     height: 116px;
+}
+
+.partybox-contrast-row {
+    spacing: 8px;
+}
+
+.partybox-contrast-label {
+    font-size: 0.84em;
+    color: #9ca3af;
 }
 
 .partybox-settings-card {

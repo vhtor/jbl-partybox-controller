@@ -27,6 +27,7 @@ const TRANSLATIONS = {
         poweringOnStatus: '● Powering on speaker...',
         poweringOffStatus: '● Powering off speaker...',
         lights: 'Lights',
+        contrast: 'Contrast',
         keepAwake: 'Keep awake',
         startupVolumeOnConnect: 'Startup volume on connect',
         sendingCommand: 'Sending command...',
@@ -51,6 +52,7 @@ const TRANSLATIONS = {
         poweringOnStatus: '● Ligando caixa...',
         poweringOffStatus: '● Desligando caixa...',
         lights: 'Luzes',
+        contrast: 'Contraste',
         keepAwake: 'Manter ligada',
         startupVolumeOnConnect: 'Volume inicial ao conectar',
         sendingCommand: 'Enviando comando...',
@@ -96,21 +98,24 @@ function hsvToRgb(h, s, v) {
     return [r, g, b];
 }
 
-function rgbToHue(r, g, b) {
+function rgbToHsv(r, g, b) {
     const max = Math.max(r, g, b);
     const min = Math.min(r, g, b);
     const d = max - min;
-    if (d === 0)
-        return 0;
+    const s = max === 0 ? 0 : d / max;
     let h = 0;
-    if (max === r)
-        h = ((g - b) / d) % 6;
-    else if (max === g)
-        h = (b - r) / d + 2;
-    else
-        h = (r - g) / d + 4;
-    h /= 6;
-    return h < 0 ? h + 1 : h;
+    if (d !== 0) {
+        if (max === r)
+            h = ((g - b) / d) % 6;
+        else if (max === g)
+            h = (b - r) / d + 2;
+        else
+            h = (r - g) / d + 4;
+        h /= 6;
+        if (h < 0)
+            h += 1;
+    }
+    return [h, s, max];
 }
 
 function hexToRgbUnit(hex) {
@@ -145,10 +150,12 @@ class PartyBoxIndicator extends PanelMenu.Button {
         this._pollId = null;
         this._busy = false;
         this._powerBusy = false;
-        this._lightHue = rgbToHue(1, 0x55 / 255, 0);
+        this._lightHue = rgbToHsv(1, 0x55 / 255, 0)[0];
+        this._lightSaturation = 1.0;
         this._lightColor = '#ff5500';
         this._lightEnabled = true;
         this._draggingRing = false;
+        this._updatingLightContrast = false;
 
         this._jblIcon = Gio.icon_new_for_string(`${extension.path}/icons/jbl-partybox.svg`);
         this._jblMutedIcon = Gio.icon_new_for_string(`${extension.path}/icons/jbl-partybox-muted.svg`);
@@ -465,14 +472,15 @@ class PartyBoxIndicator extends PanelMenu.Button {
         lightCard.add_child(lightRow);
 
         this._colorRingBox = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
             style_class: 'partybox-color-ring-box',
-            x_align: Clutter.ActorAlign.CENTER,
             x_expand: true,
         });
         this._colorRing = new St.DrawingArea({
             style_class: 'partybox-color-ring',
             width: 116,
             height: 116,
+            x_align: Clutter.ActorAlign.CENTER,
             reactive: true,
         });
         this._colorRing.connect('repaint', area => this._drawColorRing(area));
@@ -494,6 +502,42 @@ class PartyBoxIndicator extends PanelMenu.Button {
             return Clutter.EVENT_STOP;
         });
         this._colorRingBox.add_child(this._colorRing);
+
+        const contrastRow = new St.BoxLayout({
+            style_class: 'partybox-contrast-row',
+            x_expand: true,
+        });
+        const contrastLbl = new St.Label({
+            text: this._str.contrast,
+            style_class: 'partybox-contrast-label',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._lightContrastSlider = new Slider.Slider(1.0);
+        this._lightContrastSlider.add_style_class_name('partybox-slider');
+        this._lightContrastSlider.x_expand = true;
+        this._lightContrastSlider.connect('notify::value', () => {
+            if (this._updatingLightContrast || this._powerBusy)
+                return;
+            this._lightSaturation = Math.max(0, Math.min(1, this._lightContrastSlider.value));
+            this._lightContrastPct.text = `${Math.round(this._lightSaturation * 100)}%`;
+            const [r, g, b] = hsvToRgb(this._lightHue, this._lightSaturation, 1);
+            this._lightColor = rgbUnitToHex(r, g, b);
+            this._lightEnabled = true;
+            this._lightSwitch.state = true;
+            this._updateLightDot();
+            this._colorRing.queue_repaint();
+            this._scheduleLightColorSend(this._lightColor);
+        });
+        this._lightContrastPct = new St.Label({
+            text: '100%',
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'partybox-startup-vol-label',
+        });
+        contrastRow.add_child(contrastLbl);
+        contrastRow.add_child(this._lightContrastSlider);
+        contrastRow.add_child(this._lightContrastPct);
+        this._colorRingBox.add_child(contrastRow);
+
         lightCard.add_child(this._colorRingBox);
         container.add_child(lightCard);
 
@@ -576,6 +620,7 @@ class PartyBoxIndicator extends PanelMenu.Button {
             nextBtn,
             lightRow,
             this._colorRing,
+            this._lightContrastSlider,
             keepAwakeRow,
             startupRow,
             this._startupSlider,
@@ -692,7 +737,7 @@ class PartyBoxIndicator extends PanelMenu.Button {
         if (hue < 0)
             hue += 1;
         this._lightHue = hue;
-        const [r, g, b] = hsvToRgb(hue, 1, 1);
+        const [r, g, b] = hsvToRgb(hue, this._lightSaturation, 1);
         this._lightColor = rgbUnitToHex(r, g, b);
         this._lightEnabled = true;
         this._lightSwitch.state = true;
@@ -941,10 +986,17 @@ class PartyBoxIndicator extends PanelMenu.Button {
             this._lightEnabled = lightOn;
             this._lightColor = hex;
             const [r, g, b] = hexToRgbUnit(hex);
-            this._lightHue = rgbToHue(r, g, b);
+            const [h, sat] = rgbToHsv(r, g, b);
+            if (sat > 0.01)
+                this._lightHue = h;
+            this._lightSaturation = sat;
             this._updatingStartupControls = true;
             this._lightSwitch.state = lightOn;
             this._updatingStartupControls = false;
+            this._updatingLightContrast = true;
+            this._lightContrastSlider.value = sat;
+            this._lightContrastPct.text = `${Math.round(sat * 100)}%`;
+            this._updatingLightContrast = false;
             this._colorRingBox.visible = lightOn;
             this._updateLightDot();
             this._colorRing.queue_repaint();

@@ -229,6 +229,7 @@ class ColorRingWidget(tk.Canvas):
         self._on_change = on_change
         self._disabled = False
         self._hue = 0.0
+        self._saturation = 1.0
         self._color = "#ff5500"
 
         self._ring_photo = self._render_ring_image(size, self._outer_r, self._inner_r)
@@ -289,6 +290,22 @@ class ColorRingWidget(tk.Canvas):
         self.itemconfigure(self._preview_id, fill=self._color if not self._disabled else "#3a3a45")
         self.itemconfigure(self._knob_id, fill="#ffffff" if not self._disabled else "#6b7280")
 
+    def _compute_hex(self) -> str:
+        r, g, b = colorsys.hsv_to_rgb(self._hue, self._saturation, 1.0)
+        return f"#{int(round(r * 255)):02x}{int(round(g * 255)):02x}{int(round(b * 255)):02x}"
+
+    @property
+    def saturation(self) -> float:
+        return self._saturation
+
+    def set_saturation(self, sat: float, emit: bool = False) -> str:
+        self._saturation = max(0.0, min(1.0, float(sat)))
+        self._color = self._compute_hex()
+        self._update_visuals()
+        if emit and self._on_change:
+            self._on_change(self._color)
+        return self._color
+
     def set_color(self, hex_color: str) -> None:
         s = str(hex_color or "#ff5500").strip().lstrip("#")
         if len(s) != 6:
@@ -299,8 +316,10 @@ class ColorRingWidget(tk.Canvas):
             b = int(s[4:6], 16) / 255.0
         except ValueError:
             return
-        h, _sat, _val = colorsys.rgb_to_hsv(r, g, b)
-        self._hue = h
+        h, sat, _val = colorsys.rgb_to_hsv(r, g, b)
+        if sat > 0.01:
+            self._hue = h
+        self._saturation = sat
         self._color = f"#{s.lower()}"
         self._update_visuals()
 
@@ -318,8 +337,7 @@ class ColorRingWidget(tk.Canvas):
         if math.hypot(dx, dy) < 6.0:
             return
         self._hue = (math.atan2(dy, dx) / (2.0 * math.pi)) % 1.0
-        r, g, b = colorsys.hsv_to_rgb(self._hue, 1.0, 1.0)
-        self._color = f"#{int(round(r * 255)):02x}{int(round(g * 255)):02x}{int(round(b * 255)):02x}"
+        self._color = self._compute_hex()
         self._update_visuals()
         if self._on_change:
             self._on_change(self._color)
@@ -669,8 +687,46 @@ class PartyBoxFlyout:
             on_change=self._on_light_color_change,
         )
         self.color_ring.pack()
+
+        contrast_row = ctk.CTkFrame(self.color_ring_wrap, fg_color="transparent")
+        contrast_row.pack(fill="x", pady=(8, 0))
+
+        ctk.CTkLabel(
+            contrast_row,
+            text="Contraste",
+            text_color=TEXT_SECONDARY,
+            font=ctk.CTkFont(family=font_small, size=10),
+        ).pack(side="left", padx=(0, 8))
+
+        init_sat_pct = round(self.color_ring.saturation * 100)
+        self.light_contrast_slider = ctk.CTkSlider(
+            contrast_row,
+            from_=0,
+            to=100,
+            number_of_steps=100,
+            width=120,
+            progress_color=ACCENT_JBL,
+            button_color="#ffffff",
+            button_hover_color="#e5e7eb",
+            fg_color="#3a3a45",
+            height=14,
+            command=self._on_light_contrast_slider,
+        )
+        self.light_contrast_slider.set(init_sat_pct)
+        self.light_contrast_slider.pack(side="left", fill="x", expand=True, padx=(0, 6))
+
+        self.light_contrast_lbl = ctk.CTkLabel(
+            contrast_row,
+            text=f"{init_sat_pct}%",
+            width=32,
+            anchor="e",
+            text_color=TEXT_SECONDARY,
+            font=ctk.CTkFont(family=font_small, size=10, weight="bold"),
+        )
+        self.light_contrast_lbl.pack(side="right")
+
         if self.runner.client.light_enabled:
-            self.color_ring_wrap.pack(pady=(8, 2))
+            self.color_ring_wrap.pack(fill="x", pady=(8, 2))
 
         # Settings card with compact switches
         settings_card = ctk.CTkFrame(pad, fg_color=BG_CARD, corner_radius=10)
@@ -811,7 +867,7 @@ class PartyBoxFlyout:
             (self.sv_minus_btn, BG_BUTTON, TEXT_PRIMARY),
             (self.sv_plus_btn, BG_BUTTON, TEXT_PRIMARY),
         ]
-        self._lockable_sliders = [self.vol_slider, self.sv_slider]
+        self._lockable_sliders = [self.vol_slider, self.light_contrast_slider, self.sv_slider]
         self._lockable_switches = [
             self.light_switch,
             self.keep_awake_switch,
@@ -1004,13 +1060,20 @@ class PartyBoxFlyout:
     def _sync_light_ring_visibility(self, enabled: bool) -> None:
         is_packed = bool(self.color_ring_wrap.winfo_manager())
         if enabled and not is_packed:
-            self.color_ring_wrap.pack(pady=(8, 2))
+            self.color_ring_wrap.pack(fill="x", pady=(8, 2))
             if self._visible:
                 self.root.after(10, self.show_near_tray)
         elif not enabled and is_packed:
             self.color_ring_wrap.pack_forget()
             if self._visible:
                 self.root.after(10, self.show_near_tray)
+
+    def _on_light_contrast_slider(self, value: float) -> None:
+        if self._power_busy:
+            return
+        pct = round(float(value))
+        self.light_contrast_lbl.configure(text=f"{pct}%")
+        self.color_ring.set_saturation(pct / 100.0, emit=True)
 
     def _on_light_toggle(self) -> None:
         if self._power_busy:
@@ -1186,6 +1249,9 @@ class PartyBoxFlyout:
                 self.light_enabled_var.set(light_on)
             self._sync_light_ring_visibility(light_on)
             self.color_ring.set_color(light_hex)
+            sat_pct = round(self.color_ring.saturation * 100)
+            self.light_contrast_slider.set(sat_pct)
+            self.light_contrast_lbl.configure(text=f"{sat_pct}%")
             self.light_dot.configure(fg_color=light_hex if light_on else "#4b5563")
 
         msg = str(err) if err else (state.get("last_error") if not state.get("connected") else "")
