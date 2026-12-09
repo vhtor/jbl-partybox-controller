@@ -173,33 +173,19 @@ class PartyBoxClient:
 
     async def _keep_awake_loop(self) -> None:
         elapsed = 0
-        wake_backoff = 15
         try:
             while self.keep_awake:
                 await asyncio.sleep(15)
-                if not self.keep_awake or self._user_powered_off:
+                if not self.keep_awake or self._user_powered_off or not self.is_connected:
+                    # Never auto-power-on a disconnected speaker (respects physical power-off)
                     elapsed = 0
-                    wake_backoff = 15
                     continue
 
-                if self.is_connected:
-                    wake_backoff = 15
-                    elapsed += 15
-                    if elapsed >= self.keep_awake_interval_sec:
-                        elapsed = 0
-                        ok = await play_keepalive_pulse()
-                        log.info("Keep-awake audio pulse sent (ok=%s)", ok)
-                else:
-                    # Safety net: if speaker dropped to standby while keep_awake is active, wake it back up
+                elapsed += 15
+                if elapsed >= self.keep_awake_interval_sec:
                     elapsed = 0
-                    log.info("Keep-awake: speaker disconnected, attempting BLE wake...")
-                    try:
-                        await self.power_on()
-                        wake_backoff = 15
-                    except Exception as exc:
-                        log.warning("Keep-awake wake attempt failed (%s); retrying in %ds", exc, wake_backoff)
-                        await asyncio.sleep(wake_backoff)
-                        wake_backoff = min(120, wake_backoff * 2)
+                    ok = await play_keepalive_pulse()
+                    log.info("Keep-awake audio pulse sent (ok=%s)", ok)
         except asyncio.CancelledError:
             return
 
@@ -241,6 +227,12 @@ class PartyBoxClient:
         log.info("Speaker disconnected")
         self.state.connected = False
         self.state.transport = "none"
+        self.state.volume = None
+        self.state.battery = None
+        self.state.charging = None
+        self.state.playback_status = "stopped"
+        self.state.song = ""
+        self.state.artist = ""
         self._transport = None
         self._stop_heartbeat()
 
@@ -380,8 +372,16 @@ class PartyBoxClient:
             level = round((self.startup_volume_percent / 100.0) * VOLUME_MAX)
             log.info("Applying startup volume: %d%% (level %d/%d)", self.startup_volume_percent, level, VOLUME_MAX)
             await self._send_raw(cmd_set_volume(level))
-            self.state.volume = level
-            await asyncio.sleep(0.15)
+            await asyncio.sleep(0.3)
+            await self._send_raw(cmd_req_player_info())
+            await asyncio.sleep(0.35)
+            # If speaker was still finishing physical boot and ignored the first volume write, retry once
+            if self.is_connected and self.state.volume != level:
+                await asyncio.sleep(0.5)
+                await self._send_raw(cmd_set_volume(level))
+                await asyncio.sleep(0.3)
+                await self._send_raw(cmd_req_player_info())
+                await asyncio.sleep(0.35)
         except Exception as exc:
             log.warning("Failed to apply startup volume: %s", exc)
 
@@ -434,11 +434,16 @@ class PartyBoxClient:
         """Request fresh device info, player info, and light info."""
         await self._ensure_connected()
         await self._send_raw(cmd_req_dev_info())
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(0.25)
         await self._send_raw(cmd_req_player_info())
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(0.35)
         await self._send_raw(cmd_req_light_info())
         await asyncio.sleep(0.25)
+        # Freshly powered-on speakers may still be booting audio DSP; re-query player info if volume is missing
+        if self.is_connected and self.state.volume is None:
+            await asyncio.sleep(0.5)
+            await self._send_raw(cmd_req_player_info())
+            await asyncio.sleep(0.4)
         return self.snapshot()
 
     async def power_on(self) -> dict[str, Any]:
