@@ -132,10 +132,14 @@ def _detect_windows_wasapi_sync() -> MediaStatus:
 
         using_headset = False
         try:
-            speakers = AudioUtilities.GetSpeakers()
-            if speakers is not None:
-                device = AudioUtilities.CreateDevice(speakers)
+            device = AudioUtilities.GetSpeakers()
+            if device is not None:
+                # Current pycaw returns an AudioDevice here already; older
+                # versions may return the raw IMMDevice instead.
                 friendly = getattr(device, "FriendlyName", "") or ""
+                if not friendly and hasattr(device, "GetId"):
+                    wrapped = AudioUtilities.CreateDevice(device)
+                    friendly = getattr(wrapped, "FriendlyName", "") or ""
                 if _is_headset_text(friendly):
                     using_headset = True
         except Exception:
