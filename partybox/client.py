@@ -223,16 +223,34 @@ class PartyBoxClient:
             if parsed.get("type") == "dev_info" and self.state.mac:
                 self._save_config()
 
-    def _on_disconnect(self) -> None:
-        log.info("Speaker disconnected")
+    def _clear_runtime_state(self) -> None:
         self.state.connected = False
         self.state.transport = "none"
         self.state.volume = None
         self.state.battery = None
         self.state.charging = None
+        self.state.product_id = None
+        self.state.firmware = None
+        self.state.serial = None
         self.state.playback_status = "stopped"
         self.state.song = ""
         self.state.artist = ""
+
+    def _is_speaker_awake(self) -> bool:
+        return any(
+            val is not None
+            for val in (
+                self.state.volume,
+                self.state.battery,
+                self.state.charging,
+                self.state.firmware,
+                self.state.product_id,
+            )
+        )
+
+    def _on_disconnect(self) -> None:
+        log.info("Speaker disconnected")
+        self._clear_runtime_state()
         self._transport = None
         self._stop_heartbeat()
 
@@ -264,7 +282,29 @@ class PartyBoxClient:
     def is_connected(self) -> bool:
         return bool(self._transport and self._transport.is_connected)
 
-    async def connect(self, scan_timeout: float = 6.0) -> dict[str, Any]:
+    async def _finalize_connected(self, transport_name: str, allow_standby: bool) -> dict[str, Any]:
+        """Verify the speaker is actually awake (not in BLE standby) before marking connected."""
+        if allow_standby:
+            self.state.connected = True
+            self.state.transport = transport_name
+            self._start_heartbeat()
+            return self.snapshot()
+
+        await self.refresh()
+        if not self._is_speaker_awake():
+            log.info("Speaker BLE responded in standby (no dev/player info); treating as standby/disconnected")
+            await self.disconnect()
+            return self.snapshot()
+
+        self.state.connected = True
+        self.state.transport = transport_name
+        self._start_heartbeat()
+        self.start_keep_awake()
+        await self._apply_startup_volume()
+        await self._apply_saved_light()
+        return self.snapshot()
+
+    async def connect(self, scan_timeout: float = 6.0, allow_standby: bool = False) -> dict[str, Any]:
         """Connect via BLE first (works in standby & Windows/Linux), falling back to Classic ATT on Linux."""
         async with self._connect_lock:
             if self.is_connected:
@@ -288,19 +328,12 @@ class PartyBoxClient:
                             transport = BleTransport(self._on_data, self._on_disconnect)
                             await transport.connect(dev)
                             self._transport = transport
-                            self.state.connected = True
-                            self.state.transport = "ble"
                             self.state.ble_address = transport.address
                             if dev.name:
                                 self.state.speaker_name = dev.name
                             self._user_powered_off = False
                             self._save_config()
-                            self._start_heartbeat()
-                            self.start_keep_awake()
-                            await self.refresh()
-                            await self._apply_startup_volume()
-                            await self._apply_saved_light()
-                            return self.snapshot()
+                            return await self._finalize_connected("ble", allow_standby=allow_standby)
                         except Exception as exc:
                             last_exc = exc
                             log.warning("BLE candidate %s failed: %s", dev.address, exc)
@@ -325,17 +358,10 @@ class PartyBoxClient:
                         transport = BleTransport(self._on_data, self._on_disconnect)
                         await transport.connect(addr, timeout=10.0)
                         self._transport = transport
-                        self.state.connected = True
-                        self.state.transport = "ble"
                         self.state.ble_address = transport.address
                         self._user_powered_off = False
                         self._save_config()
-                        self._start_heartbeat()
-                        self.start_keep_awake()
-                        await self.refresh()
-                        await self._apply_startup_volume()
-                        await self._apply_saved_light()
-                        return self.snapshot()
+                        return await self._finalize_connected("ble", allow_standby=allow_standby)
                     except Exception as exc:
                         log.warning("Direct Windows BLE connect to %s failed: %s", addr, exc)
 
@@ -348,15 +374,8 @@ class PartyBoxClient:
                         await att.connect(mac)
                         self._transport = att
                         self.state.mac = mac
-                        self.state.connected = True
-                        self.state.transport = "classic_att"
                         self._user_powered_off = False
-                        self._start_heartbeat()
-                        self.start_keep_awake()
-                        await self.refresh()
-                        await self._apply_startup_volume()
-                        await self._apply_saved_light()
-                        return self.snapshot()
+                        return await self._finalize_connected("classic_att", allow_standby=allow_standby)
                     except Exception as exc:
                         log.warning("Classic ATT fallback failed: %s", exc)
 
@@ -416,8 +435,7 @@ class PartyBoxClient:
         self._transport = None
         if transport:
             await transport.close()
-        self.state.connected = False
-        self.state.transport = "none"
+        self._clear_runtime_state()
         return self.snapshot()
 
     async def _send_raw(self, frame: bytes) -> None:
@@ -449,10 +467,11 @@ class PartyBoxClient:
     async def power_on(self) -> dict[str, Any]:
         """Wake speaker from standby via BLE connection + power-on command (AA 03 01 05)."""
         self._user_powered_off = False
-        await self.connect(scan_timeout=7.0)
+        await self.connect(scan_timeout=7.0, allow_standby=True)
         await self._send_raw(cmd_power_on())
-        await asyncio.sleep(0.6)
+        await asyncio.sleep(1.0)
         await self.refresh()
+        self.start_keep_awake()
         await self._apply_startup_volume()
         await self._apply_saved_light()
         return self.snapshot()
