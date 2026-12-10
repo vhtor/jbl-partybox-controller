@@ -751,6 +751,22 @@ class PartyBoxFlyout:
         )
         self.keep_awake_switch.pack(fill="x", pady=(0, 8))
 
+        self.wake_on_media_var = ctk.BooleanVar(value=self.runner.client.wake_on_media)
+        self.wake_on_media_switch = ctk.CTkSwitch(
+            settings_inner,
+            text="Ligar caixa ao detectar mídia",
+            variable=self.wake_on_media_var,
+            switch_width=32,
+            switch_height=16,
+            progress_color=ACCENT_JBL,
+            button_color="#ffffff",
+            fg_color="#3f3f4a",
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family=font_body, size=11),
+            command=self._on_wake_on_media_toggle,
+        )
+        self.wake_on_media_switch.pack(fill="x", pady=(0, 8))
+
         self.autostart_var = ctk.BooleanVar(value=is_windows_autostart_enabled())
         self.autostart_switch = ctk.CTkSwitch(
             settings_inner,
@@ -871,6 +887,7 @@ class PartyBoxFlyout:
         self._lockable_switches = [
             self.light_switch,
             self.keep_awake_switch,
+            self.wake_on_media_switch,
             self.autostart_switch,
             self.sv_enabled_switch,
         ]
@@ -1054,6 +1071,14 @@ class PartyBoxFlyout:
 
         async def _apply() -> dict[str, Any]:
             return self.runner.client.update_settings(keep_awake=enabled)
+
+        self.runner.submit(_apply())
+
+    def _on_wake_on_media_toggle(self) -> None:
+        enabled = bool(self.wake_on_media_var.get())
+
+        async def _apply() -> dict[str, Any]:
+            return self.runner.client.update_settings(wake_on_media=enabled)
 
         self.runner.submit(_apply())
 

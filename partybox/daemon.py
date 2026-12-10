@@ -40,6 +40,7 @@ def create_app(client: PartyBoxClient) -> web.Application:
                     startup_volume_enabled=body.get("startup_volume_enabled"),
                     startup_volume_percent=body.get("startup_volume_percent"),
                     keep_awake=body.get("keep_awake"),
+                    wake_on_media=body.get("wake_on_media"),
                 )
             )
         except (ValueError, TypeError) as exc:
@@ -138,6 +139,8 @@ def create_app(client: PartyBoxClient) -> web.Application:
     async def on_startup(_app: web.Application) -> None:
         if client.keep_awake:
             client.start_keep_awake()
+        if client.wake_on_media:
+            client.start_wake_on_media()
 
         async def initial_connect() -> None:
             try:
@@ -150,6 +153,7 @@ def create_app(client: PartyBoxClient) -> web.Application:
 
     async def on_cleanup(_app: web.Application) -> None:
         client.stop_keep_awake()
+        client.stop_wake_on_media()
         await client.disconnect()
 
     app.on_startup.append(on_startup)

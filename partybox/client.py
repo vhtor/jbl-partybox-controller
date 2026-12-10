@@ -7,10 +7,12 @@ import json
 import logging
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 from .keepawake import play_keepalive_pulse
+from .media_watcher import detect_media_status
 from .protocol import (
     VOLUME_MAX,
     SpeakerState,
@@ -101,7 +103,9 @@ class PartyBoxClient:
         self._connect_lock = asyncio.Lock()
         self._heartbeat_task: asyncio.Task | None = None
         self._keep_awake_task: asyncio.Task | None = None
+        self._wake_on_media_task: asyncio.Task | None = None
         self._user_powered_off = False
+        self._wait_for_media_silence = False
 
         saved = self._load_config()
         self.state.mac = (
@@ -115,6 +119,7 @@ class PartyBoxClient:
         self.startup_volume_percent: int = _snap_percent_to_hardware(int(saved.get("startup_volume_percent", 69)))
         self.keep_awake: bool = bool(saved.get("keep_awake", False))
         self.keep_awake_interval_sec: int = max(60, int(saved.get("keep_awake_interval_sec", 900)))
+        self.wake_on_media: bool = bool(saved.get("wake_on_media", False))
         self.light_pref_set: bool = bool(saved.get("light_pref_set", False))
         self.light_enabled: bool = bool(saved.get("light_enabled", True))
         try:
@@ -129,6 +134,7 @@ class PartyBoxClient:
         data["startup_volume_enabled"] = self.startup_volume_enabled
         data["startup_volume_percent"] = self.startup_volume_percent
         data["keep_awake"] = self.keep_awake
+        data["wake_on_media"] = self.wake_on_media
         if self.light_pref_set:
             data["light_enabled"] = self.light_enabled
             data["light_color"] = self.light_color
@@ -139,6 +145,7 @@ class PartyBoxClient:
         startup_volume_enabled: bool | None = None,
         startup_volume_percent: int | None = None,
         keep_awake: bool | None = None,
+        wake_on_media: bool | None = None,
     ) -> dict[str, Any]:
         if startup_volume_enabled is not None:
             self.startup_volume_enabled = bool(startup_volume_enabled)
@@ -151,8 +158,84 @@ class PartyBoxClient:
                 self.start_keep_awake()
             else:
                 self.stop_keep_awake()
+        if wake_on_media is not None:
+            self.wake_on_media = bool(wake_on_media)
+            if self.wake_on_media:
+                self._wait_for_media_silence = False
+                self.start_wake_on_media()
+            else:
+                self.stop_wake_on_media()
         self._save_config()
         return self.snapshot()
+
+    def start_wake_on_media(self) -> None:
+        if not self.wake_on_media:
+            return
+        if self._wake_on_media_task and not self._wake_on_media_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+            self._wake_on_media_task = loop.create_task(self._wake_on_media_loop())
+        except RuntimeError:
+            pass
+
+    def stop_wake_on_media(self) -> None:
+        task = self._wake_on_media_task
+        self._wake_on_media_task = None
+        if task and not task.done():
+            task.cancel()
+
+    async def _wake_on_media_loop(self) -> None:
+        consecutive_hits = 0
+        fail_backoff = 30.0
+        cooldown_until = 0.0
+        try:
+            while self.wake_on_media:
+                await asyncio.sleep(1.5)
+                if not self.wake_on_media:
+                    break
+                if self.is_connected:
+                    consecutive_hits = 0
+                    fail_backoff = 30.0
+                    cooldown_until = 0.0
+                    self._wait_for_media_silence = False
+                    continue
+
+                status = await detect_media_status()
+                if not status.playing:
+                    consecutive_hits = 0
+                    self._wait_for_media_silence = False
+                    fail_backoff = 30.0
+                    continue
+
+                if status.using_headset:
+                    consecutive_hits = 0
+                    # Do not let playback routed to a headset arm a later wake
+                    # while the same audio session is still running.
+                    continue
+
+                if self._wait_for_media_silence:
+                    continue
+
+                if time.monotonic() < cooldown_until:
+                    continue
+
+                consecutive_hits += 1
+                if consecutive_hits < 2:
+                    continue
+
+                consecutive_hits = 0
+                log.info("Wake-on-media: active playback detected (%s); waking PartyBox...", ", ".join(status.active_apps))
+                try:
+                    await self.power_on()
+                    fail_backoff = 30.0
+                    cooldown_until = 0.0
+                except Exception as exc:
+                    log.info("Wake-on-media: wake attempt failed (%s); cooling down for %ds", exc, int(fail_backoff))
+                    cooldown_until = time.monotonic() + fail_backoff
+                    fail_backoff = min(120.0, fail_backoff * 2.0)
+        except asyncio.CancelledError:
+            return
 
     def start_keep_awake(self) -> None:
         if not self.keep_awake:
@@ -208,6 +291,7 @@ class PartyBoxClient:
                 "startup_volume_percent": self.startup_volume_percent,
                 "keep_awake": self.keep_awake,
                 "keep_awake_interval_sec": self.keep_awake_interval_sec,
+                "wake_on_media": self.wake_on_media,
                 "light_pref_set": self.light_pref_set,
                 "light_enabled": self.light_enabled,
                 "light_color": self.light_color,
@@ -250,6 +334,10 @@ class PartyBoxClient:
 
     def _on_disconnect(self) -> None:
         log.info("Speaker disconnected")
+        if self.state.connected:
+            # If the speaker was powered on and just turned off (physically or via app),
+            # require media to stop before wake-on-media can re-trigger.
+            self._wait_for_media_silence = True
         self._clear_runtime_state()
         self._transport = None
         self._stop_heartbeat()
@@ -480,6 +568,7 @@ class PartyBoxClient:
         """Put speaker to sleep / power off (AA 03 01 04) and close connection cleanly."""
         await self._ensure_connected()
         self._user_powered_off = True
+        self._wait_for_media_silence = True
         await self._send_raw(cmd_power_off())
         await asyncio.sleep(0.3)
         await self.disconnect()

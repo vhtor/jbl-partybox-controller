@@ -29,6 +29,7 @@ const TRANSLATIONS = {
         lights: 'Lights',
         contrast: 'Contrast',
         keepAwake: 'Keep awake',
+        wakeOnMedia: 'Wake speaker when media plays',
         startupVolumeOnConnect: 'Startup volume on connect',
         sendingCommand: 'Sending command...',
         daemonOffline: 'Local service offline',
@@ -54,6 +55,7 @@ const TRANSLATIONS = {
         lights: 'Luzes',
         contrast: 'Contraste',
         keepAwake: 'Manter ligada',
+        wakeOnMedia: 'Ligar caixa ao detectar mídia',
         startupVolumeOnConnect: 'Volume inicial ao conectar',
         sendingCommand: 'Enviando comando...',
         daemonOffline: 'Serviço local desligado',
@@ -555,6 +557,13 @@ class PartyBoxIndicator extends PanelMenu.Button {
         });
         settingsCard.add_child(keepAwakeRow);
 
+        this._wakeOnMediaSwitch = new PopupMenu.Switch(false);
+        this._wakeOnMediaSwitch.reactive = false;
+        const wakeOnMediaRow = this._makeSwitchRow(this._str.wakeOnMedia, this._wakeOnMediaSwitch, nextState => {
+            this._sendCommand('POST', '/settings', {wake_on_media: nextState});
+        });
+        settingsCard.add_child(wakeOnMediaRow);
+
         this._startupSwitch = new PopupMenu.Switch(false);
         this._startupSwitch.reactive = false;
         const startupRow = this._makeSwitchRow(this._str.startupVolumeOnConnect, this._startupSwitch, nextState => {
@@ -966,7 +975,8 @@ class PartyBoxIndicator extends PanelMenu.Button {
         if (
             state.startup_volume_enabled !== undefined ||
             state.startup_volume_percent !== undefined ||
-            state.keep_awake !== undefined
+            state.keep_awake !== undefined ||
+            state.wake_on_media !== undefined
         ) {
             const enabled = Boolean(state.startup_volume_enabled);
             const rawPct = state.startup_volume_percent ?? 69;
@@ -974,6 +984,7 @@ class PartyBoxIndicator extends PanelMenu.Button {
             const pct = Math.round((svLevel / VOLUME_MAX) * 100);
             this._updatingStartupControls = true;
             this._keepAwakeSwitch.state = Boolean(state.keep_awake);
+            this._wakeOnMediaSwitch.state = Boolean(state.wake_on_media);
             this._startupSwitch.state = enabled;
             this._startupSlider.value = svLevel / VOLUME_MAX;
             this._startupVolLabel.text = `${pct}%`;
